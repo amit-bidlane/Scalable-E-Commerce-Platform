@@ -178,6 +178,15 @@ Login is required and the cart is always the caller's own. The cart shows the pr
 
 Orders are marked `PAID` only after verified webhook processing.
 
+`POST /api/v1/orders` accepts an optional `Idempotency-Key` header (8 to 64 characters: letters, digits, `-` and `_`; anything else is 422). Use a new key for each checkout attempt.
+
+- The same key with the same provider and shipping address returns the original order with the response header `Idempotent-Replayed: true`, and reserves no stock again. This holds even if the cart, the stock or the prices changed since, because the earlier order is returned: reusing a key replays that order even when the cart is different. The order is shown as it is now (for example `PAID` or `CANCELLED`).
+- The same key with a different provider or address is 409.
+- A request that fails (provider error, not enough stock, empty cart) stores nothing, so the same key can be used again.
+- Keys belong to the user who sent them. They are not removed yet.
+- Without the header every request creates an order, so submitting checkout twice reserves the stock twice.
+- For a Stripe order that is still `PENDING`, a replay asks Stripe for the `client_secret`, because it is not stored. That call has not been tried against the real Stripe API.
+
 ## Caching and Messaging
 
 ### Redis
@@ -272,7 +281,7 @@ It does not roll back, and it is not a zero-downtime deploy: the app restarts. N
 ## Next Improvements
 
 - real email provider integration
-- releasing reserved stock: a cancel endpoint and expiry of unpaid orders (a `cancel_order` service exists, but no route calls it). Until then an abandoned pending order keeps its stock, and submitting checkout twice reserves twice
+- releasing reserved stock: a cancel endpoint and expiry of unpaid orders (a `cancel_order` service exists, but no route calls it). Until then an abandoned pending order keeps its stock. Submitting checkout twice also reserves twice, unless both submits carry the same `Idempotency-Key`
 - order history endpoints
 - background retry / dead-letter queue strategy
 - Terraform or ECS deployment automation

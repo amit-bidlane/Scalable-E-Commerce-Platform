@@ -104,6 +104,7 @@ def _refuse_real_provider_call(*args, **kwargs):
 def block_real_provider_calls(monkeypatch):
     monkeypatch.setattr(razorpay, "Client", _refuse_real_provider_call)
     monkeypatch.setattr(stripe.PaymentIntent, "create", _refuse_real_provider_call)
+    monkeypatch.setattr(stripe.PaymentIntent, "retrieve", _refuse_real_provider_call)
 
 
 @pytest.fixture(autouse=True)

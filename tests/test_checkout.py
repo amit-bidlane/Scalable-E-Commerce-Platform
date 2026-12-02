@@ -13,7 +13,7 @@ Contract under test:
 
 What the guard tests protect:
   - test_checkout_response_keeps_its_shape: the 201 response keeps exactly its keys, so adding the
-    Idempotency-Key header later does not change what clients receive.
+    Idempotency-Key header does not change what clients receive.
   - test_a_provider_failure_... and test_a_provider_timeout_...: the provider call runs inside the
     transaction, so a provider error (an HTTPException, or an exception the app does not catch, which the
     test client turns into a 500) leaves no order, no reservation and the cart as it was.
@@ -35,6 +35,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select, text
 from sqlalchemy.exc import DBAPIError
 
+from app.core.config import settings
 from app.models.order import Order, OrderItem
 
 # The database fixtures live in test_regressions.py; the cart and cancel helpers in their own test files.
@@ -80,7 +81,11 @@ class FakeProvider:
         if self.error is not None:
             raise self.error
         self.calls.append({"provider": provider, "order_id": order.id, "amount": order.total_amount})
-        return {"provider_order_id": f"order_fake_{order.id}"}
+        response = {"provider_order_id": f"order_fake_{order.id}"}
+        if provider == "razorpay":
+            # Like the real _create_razorpay_order, so a replay (built from the stored order) matches this.
+            response["razorpay_key_id"] = settings.razorpay_key_id
+        return response
 
 
 @pytest.fixture(autouse=True)

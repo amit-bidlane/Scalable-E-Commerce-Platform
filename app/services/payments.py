@@ -7,9 +7,10 @@ from typing import Any
 
 import razorpay
 import stripe
-from fastapi import HTTPException, status
+from fastapi import HTTPException, Response, status
 from redis.exceptions import RedisError
 from sqlalchemy import select, update
+from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -18,7 +19,7 @@ from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.messaging import rabbitmq_client
 from app.models.cart import Cart, CartItem
-from app.models.order import Order, OrderItem, OrderState
+from app.models.order import IdempotencyKey, Order, OrderItem, OrderState
 from app.models.product import Product
 from app.models.user import User
 from app.schemas.notification import OrderPaidNotification
@@ -31,13 +32,38 @@ def _payment_subunits(amount: Decimal) -> int:
     return int((amount * 100).quantize(Decimal("1")))
 
 
+def _request_hash(provider: str, shipping_address: str) -> str:
+    """What makes two checkout requests "the same request" for an Idempotency-Key: the provider, after the
+    default is applied and lower-cased, and the address without surrounding spaces. The format is stored in
+    idempotency_keys.request_hash, so changing it would stop live keys from matching."""
+    canonical = json.dumps(
+        {"provider": provider, "shipping_address": shipping_address.strip()}, sort_keys=True, separators=(",", ":")
+    )
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+
+
 async def create_payment_order(
     *,
     payload: OrderCreateRequest,
     session: AsyncSession,
     current_user: User,
+    idempotency_key: str | None = None,
+    response: Response | None = None,
 ) -> PaymentOrderCreateResponse:
     provider = (payload.provider or settings.payment_provider).lower()
+    key_id = None
+    if idempotency_key is not None:
+        # The first statement of the transaction, before the cart is read: a replay must not depend on the
+        # cart, the stock or the prices as they are now. The request is the provider after the default and
+        # the address without surrounding spaces. If this user already has the key, answer from the stored
+        # order. A failed attempt rolls this row back with everything else, so the key can be used again.
+        request_hash = _request_hash(provider, payload.shipping_address)
+        key_id = await _claim_idempotency_key(session, current_user.id, idempotency_key, request_hash)
+        if key_id is None:
+            order = await _get_replayed_order(session, current_user.id, idempotency_key, request_hash)
+            response.headers["Idempotent-Replayed"] = "true"
+            return _replay_response(order)
+
     # The product rows are locked here, in id order, until the transaction ends. The prices and the stock
     # below are read from those locked rows, never from the cart's stored unit_price.
     lines = await _get_cart_for_checkout(session, current_user.id)
@@ -69,6 +95,9 @@ async def create_payment_order(
     )
     session.add(order)
     await session.flush()
+    if key_id is not None:
+        # Same transaction as the key insert above: a committed key row always has its order.
+        await session.execute(update(IdempotencyKey).where(IdempotencyKey.id == key_id).values(order_id=order.id))
 
     # Reserve the stock. This mirrors cancel_order and reads the same order items, so a cancel gives back
     # exactly what was taken here.
@@ -232,6 +261,16 @@ def _create_stripe_payment_intent(order: Order) -> dict[str, str]:
     }
 
 
+def _get_stripe_client_secret(order: Order) -> str:
+    """The client_secret of the order's existing payment intent. It is not stored in the database, so a replay
+    asks Stripe for it. Not verified against the real Stripe API: the tests replace this function."""
+    if not settings.stripe_secret_key:
+        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail="Stripe is not configured.")
+
+    stripe.api_key = settings.stripe_secret_key
+    return stripe.PaymentIntent.retrieve(order.provider_order_id)["client_secret"]
+
+
 def _verify_and_parse_webhook(provider: str, payload_bytes: bytes, headers: dict[str, str]) -> dict[str, Any]:
     if provider == "stripe":
         return _verify_stripe_webhook(payload_bytes, headers)
@@ -360,6 +399,65 @@ async def _get_cart_for_checkout(session: AsyncSession, user_id: int):
     if not lines:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cart is empty.")
     return lines
+
+
+async def _claim_idempotency_key(session: AsyncSession, user_id: int, key: str, request_hash: str) -> int | None:
+    """Insert the key row, as the first statement of the checkout transaction. Returns its id, or None when
+    the user already has this key.
+
+    If another transaction is inserting the same key and has not finished, this waits for it (it holds no
+    other lock yet). When that transaction commits the insert does nothing and returns None; when it rolls
+    back, the insert goes through and this request does the checkout itself."""
+    return (
+        await session.execute(
+            insert(IdempotencyKey)
+            .values(user_id=user_id, key=key, request_hash=request_hash)
+            .on_conflict_do_nothing(constraint="uq_idempotency_keys_user_key")
+            .returning(IdempotencyKey.id)
+        )
+    ).scalar_one_or_none()
+
+
+async def _get_replayed_order(session: AsyncSession, user_id: int, key: str, request_hash: str) -> Order:
+    """The order a stored key points to. 409 if the key was used for a different request."""
+    row = (
+        await session.execute(
+            select(IdempotencyKey.request_hash, Order)
+            .join(Order, Order.id == IdempotencyKey.order_id)
+            .where(IdempotencyKey.user_id == user_id, IdempotencyKey.key == key)
+        )
+    ).first()
+    if row is None:
+        # The row was there a moment ago and is gone (only the cleanup of old keys can do that).
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail="Idempotency-Key is no longer stored. Please retry."
+        )
+    if row.request_hash != request_hash:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Idempotency-Key was already used with a different request.",
+        )
+    return row.Order
+
+
+def _replay_response(order: Order) -> PaymentOrderCreateResponse:
+    """The checkout response for an existing order, built from the stored order. The order is shown as it is
+    now. A Razorpay replay needs nothing from the provider. A Stripe replay asks Stripe for the client_secret,
+    but only while the order is PENDING: for any other state there is nothing left to pay."""
+    provider = order.payment_provider
+    client_secret = None
+    if provider == "stripe" and order.status == OrderState.PENDING:
+        client_secret = _get_stripe_client_secret(order)
+    return PaymentOrderCreateResponse(
+        order=OrderRead.model_validate(order),
+        provider=provider,
+        provider_order_id=order.provider_order_id,
+        amount=order.total_amount,
+        currency=settings.payment_currency,
+        client_secret=client_secret,
+        publishable_key=settings.stripe_publishable_key if provider == "stripe" else None,
+        razorpay_key_id=settings.razorpay_key_id if provider == "razorpay" else None,
+    )
 
 
 def _payment_matches_order(provider: str, event: dict[str, Any], order: Order) -> bool:

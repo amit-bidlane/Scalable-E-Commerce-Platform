@@ -35,10 +35,10 @@ async def _read_cart(session: AsyncSession, user_id: int) -> CartRead:
     The unit_price stored on a cart line is not read here, and checkout does not read it either; the cart
     routes still write it.
 
-    Known limits: submitting checkout twice reserves the stock twice (there is no idempotency key yet), and
-    an abandoned PENDING order keeps its stock (there is no expiry yet). The cart shows the current price
-    when it is read and checkout charges the current price when it runs, so the two can differ if a
-    product's price changes in between."""
+    Known limits: submitting checkout twice reserves the stock twice unless both submits carry
+    the same Idempotency-Key, and an abandoned PENDING order keeps its stock (there is no expiry yet). The
+    cart shows the current price when it is read and checkout charges the current price when it runs, so
+    the two can differ if a product's price changes in between."""
     rows = (
         await session.execute(
             select(CartItem.product_id, CartItem.quantity, Product.price)
