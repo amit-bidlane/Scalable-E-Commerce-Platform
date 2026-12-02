@@ -87,6 +87,7 @@ import stripe  # noqa: E402
 from app.core.cache import redis_cache  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.core.messaging import rabbitmq_client  # noqa: E402
+from app.core.rate_limiter import limiter  # noqa: E402
 from app.main import app  # noqa: E402
 
 check_settings_match(_expected_env, settings)
@@ -103,6 +104,14 @@ def _refuse_real_provider_call(*args, **kwargs):
 def block_real_provider_calls(monkeypatch):
     monkeypatch.setattr(razorpay, "Client", _refuse_real_provider_call)
     monkeypatch.setattr(stripe.PaymentIntent, "create", _refuse_real_provider_call)
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    """The limiter keeps its counters in memory for the whole pytest process, and every test that registers a
+    user hits it from the same IP. Without this, the registrations of earlier tests count against later
+    ones and they fail with 429 once the suite is big enough. The limiter stays enabled."""
+    limiter.reset()
 
 
 @pytest.fixture(autouse=True)
