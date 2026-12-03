@@ -183,9 +183,27 @@ Orders are marked `PAID` only after verified webhook processing.
 - The same key with the same provider and shipping address returns the original order with the response header `Idempotent-Replayed: true`, and reserves no stock again. This holds even if the cart, the stock or the prices changed since, because the earlier order is returned: reusing a key replays that order even when the cart is different. The order is shown as it is now (for example `PAID` or `CANCELLED`).
 - The same key with a different provider or address is 409.
 - A request that fails (provider error, not enough stock, empty cart) stores nothing, so the same key can be used again.
-- Keys belong to the user who sent them. They are not removed yet.
+- Keys belong to the user who sent them. The expiry job (below) deletes keys older than 24 hours when it runs.
 - Without the header every request creates an order, so submitting checkout twice reserves the stock twice.
 - For a Stripe order that is still `PENDING`, a replay asks Stripe for the `client_secret`, because it is not stored. That call has not been tried against the real Stripe API.
+
+#### Expiring unpaid orders
+
+`python -m app.cli expire_orders --minutes 30` cancels every `PENDING` order older than `--minutes` (default 30) through the same `cancel_order` service, so the stock each order reserved is returned. Then it deletes old `Idempotency-Key` rows. It prints one line: `expired=N skipped=M failed=K keys_deleted=D`.
+
+- When the job runs, keys older than 24 hours are deleted.
+- Exit code 0 means nothing failed, 1 means an order or the key cleanup failed (each failure is logged), 2 means the arguments were rejected. A failed order stays `PENDING` and is tried again on the next run.
+- An order paid while the job runs stays `PAID` and is counted as skipped. Overlapping runs are safe: each order is cancelled once and its stock returned once (tested).
+- A payment that arrives after the job cancelled the order is recorded, not applied: the webhook stores the provider payment id and `paid_at` (the first payment only), logs an ERROR, and the order stays `CANCELLED`. The refund is manual; `CANCELLED` orders with `paid_at` set are the ones to refund. The job does not cancel the order at the provider, so it can still be paid. Tested with Razorpay webhooks only.
+- `PENDING` orders created before checkout started reserving stock (commit a6fcf7b) hold no reservation, so cancelling them would add stock that was never taken. Check them by hand before the first run. A fresh database has none.
+
+A cron line for every 5 minutes (documented only, not installed):
+
+```
+*/5 * * * * cd /opt/scalable-ecommerce-platform && docker compose --env-file .env.prod -f docker-compose.prod.yml exec -T app python -m app.cli expire_orders --minutes 30
+```
+
+It has not been run on a real host yet.
 
 ## Caching and Messaging
 
@@ -281,7 +299,7 @@ It does not roll back, and it is not a zero-downtime deploy: the app restarts. N
 ## Next Improvements
 
 - real email provider integration
-- releasing reserved stock: a cancel endpoint and expiry of unpaid orders (a `cancel_order` service exists, but no route calls it). Until then an abandoned pending order keeps its stock. Submitting checkout twice also reserves twice, unless both submits carry the same `Idempotency-Key`
+- a cancel endpoint (the `cancel_order` service exists and the expiry CLI uses it, but no route calls it). An abandoned `PENDING` order keeps its stock until the expiry job cancels it. Submitting checkout twice also reserves twice, unless both submits carry the same `Idempotency-Key`
 - order history endpoints
 - background retry / dead-letter queue strategy
 - Terraform or ECS deployment automation
