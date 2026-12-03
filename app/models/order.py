@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, Numeric, String, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, Index, Numeric, String, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -28,6 +28,9 @@ class Order(TimestampMixin, Base):
             "(provider_payment_id IS NULL) = (paid_at IS NULL)",
             name="ck_orders_payment_fields_together",
         ),
+        # The expiry job pages through PENDING orders by (created_at, id). Its query must keep 'PENDING'
+        # as a literal: with a bound parameter, a generic plan cannot use this partial index.
+        Index("ix_orders_pending_created_at", "created_at", "id", postgresql_where=text("status = 'PENDING'")),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
