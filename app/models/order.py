@@ -31,10 +31,13 @@ class Order(TimestampMixin, Base):
         # The expiry job pages through PENDING orders by (created_at, id). Its query must keep 'PENDING'
         # as a literal: with a bound parameter, a generic plan cannot use this partial index.
         Index("ix_orders_pending_created_at", "created_at", "id", postgresql_where=text("status = 'PENDING'")),
+        # Order history: a user's orders, newest first, by keyset (created_at, id). It also serves lookups by
+        # user_id alone, so user_id has no index of its own.
+        Index("ix_orders_user_created_at", "user_id", text("created_at DESC"), text("id DESC")),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     status: Mapped[OrderState] = mapped_column(
         Enum(OrderState, name="order_state", create_type=False),
         nullable=False,

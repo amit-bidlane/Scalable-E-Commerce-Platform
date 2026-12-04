@@ -147,8 +147,9 @@ async def test_the_model_creates_the_partial_index(maker) -> None:
 
 async def test_the_model_indexes_on_orders_equal_the_migration_indexes(scratch_db, maker) -> None:
     """Every index on orders (names and full definitions, including the WHERE predicate). The migration
-    side comes from alembic, the model side from Base.metadata.create_all."""
-    assert alembic("upgrade", REVISION).returncode == 0
+    side comes from alembic at head, the model side from Base.metadata.create_all. At head, not at this
+    revision: the model always describes the latest schema (0007 replaced ix_orders_user_id)."""
+    assert alembic("upgrade", "head").returncode == 0
     with connect(scratch_db) as conn:
         migration = conn.execute(INDEXES).fetchall()
     assert INDEX in [name for name, _ in migration]
