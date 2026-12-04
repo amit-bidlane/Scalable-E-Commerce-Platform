@@ -3,7 +3,7 @@ from datetime import datetime
 from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Enum, ForeignKey, Numeric, String, UniqueConstraint, func
+from sqlalchemy import CheckConstraint, DateTime, Enum, ForeignKey, Index, Numeric, String, UniqueConstraint, func, text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -18,13 +18,26 @@ class OrderState(str, enum.Enum):
     PENDING = "PENDING"
     PAID = "PAID"
     SHIPPED = "SHIPPED"
+    CANCELLED = "CANCELLED"
 
 
 class Order(TimestampMixin, Base):
     __tablename__ = "orders"
+    __table_args__ = (
+        CheckConstraint(
+            "(provider_payment_id IS NULL) = (paid_at IS NULL)",
+            name="ck_orders_payment_fields_together",
+        ),
+        # The expiry job pages through PENDING orders by (created_at, id). Its query must keep 'PENDING'
+        # as a literal: with a bound parameter, a generic plan cannot use this partial index.
+        Index("ix_orders_pending_created_at", "created_at", "id", postgresql_where=text("status = 'PENDING'")),
+        # Order history: a user's orders, newest first, by keyset (created_at, id). It also serves lookups by
+        # user_id alone, so user_id has no index of its own.
+        Index("ix_orders_user_created_at", "user_id", text("created_at DESC"), text("id DESC")),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
-    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="RESTRICT"), nullable=False)
     status: Mapped[OrderState] = mapped_column(
         Enum(OrderState, name="order_state", create_type=False),
         nullable=False,
@@ -57,3 +70,21 @@ class OrderItem(TimestampMixin, Base):
 
     order: Mapped["Order"] = relationship(back_populates="items")
     product: Mapped["Product"] = relationship(back_populates="order_items")
+
+
+class IdempotencyKey(Base):
+    """The Idempotency-Key of a checkout request. One row per (user, key).
+
+    The row is inserted first, in the same transaction as the order, so order_id is NULL until the order
+    exists. A committed row always has its order_id set. There is no updated_at: the row is written twice
+    in one transaction and never changed after that."""
+
+    __tablename__ = "idempotency_keys"
+    __table_args__ = (UniqueConstraint("user_id", "key", name="uq_idempotency_keys_user_key"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    key: Mapped[str] = mapped_column(String(64), nullable=False)
+    request_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    order_id: Mapped[int | None] = mapped_column(ForeignKey("orders.id", ondelete="CASCADE"), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), nullable=False)
