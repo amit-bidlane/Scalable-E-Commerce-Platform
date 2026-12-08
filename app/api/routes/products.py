@@ -67,8 +67,8 @@ async def list_products(
     cache_key = get_product_list_cache_key(
         search=search,
         category_id=category_id,
-        min_price=float(min_price) if min_price is not None else None,
-        max_price=float(max_price) if max_price is not None else None,
+        min_price=min_price,
+        max_price=max_price,
     )
     cached_products = await redis_cache.get_json(cache_key)
     if cached_products is not None:
