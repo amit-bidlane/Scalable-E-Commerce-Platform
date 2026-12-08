@@ -1,13 +1,51 @@
-from fastapi import APIRouter, Depends, Header, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db_session
 from app.dependencies import get_current_user
+from app.models.order import OrderState
 from app.models.user import User
-from app.schemas.order import OrderCreateRequest, PaymentOrderCreateResponse, PaymentWebhookResponse
+from app.schemas.order import (
+    OrderCreateRequest,
+    OrderHistoryResponse,
+    OrderRead,
+    PaymentOrderCreateResponse,
+    PaymentWebhookResponse,
+)
+from app.services import orders as order_service
 from app.services.payments import create_payment_order, process_payment_webhook
 
 router = APIRouter(tags=["payments"])
+
+
+@router.get(
+    "/orders",
+    response_model=OrderHistoryResponse,
+    tags=["orders"],
+    summary="List My Orders",
+    description=(
+        "The authenticated user's own orders, newest first, without line items. limit is 1 to 100 "
+        "(default 20). status keeps only orders in that state. To get the next page, pass the response's "
+        "next_cursor as cursor; next_cursor is null on the last page. An invalid cursor is 422."
+    ),
+    response_description="One page of orders and the cursor of the next page.",
+)
+async def list_orders(
+    limit: int = Query(default=20, ge=1, le=100),
+    # Named order_status so it does not shadow fastapi's status; the query parameter is still "status".
+    order_status: OrderState | None = Query(default=None, alias="status"),
+    cursor: str | None = Query(default=None),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> OrderHistoryResponse:
+    before = None
+    if cursor is not None:
+        try:
+            before = order_service.decode_cursor(cursor)
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid cursor.") from None
+    orders, next_cursor = await order_service.get_order_history(session, current_user.id, limit, order_status, before)
+    return OrderHistoryResponse(items=[OrderRead.model_validate(o) for o in orders], next_cursor=next_cursor)
 
 
 @router.post(

@@ -1,6 +1,8 @@
+import base64
+import re
 from datetime import UTC, datetime
 
-from sqlalchemy import select, text, update
+from sqlalchemy import Select, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.logging import configure_logging
@@ -115,3 +117,64 @@ async def delete_old_idempotency_keys(maker) -> int:
         )
         await session.commit()
     return result.rowcount
+
+
+def order_history_query(
+    user_id: int, limit: int, status: OrderState | None = None, before: tuple[datetime, int] | None = None
+) -> Select:
+    """One page of a user's orders, newest first: limit + 1 rows, so the caller knows whether a next page
+    exists without a count. `before` is the (created_at, id) of the last order of the previous page.
+
+    The keyset is a row comparison, which ix_orders_user_created_at (user_id, created_at DESC, id DESC)
+    uses as the start of its scan. An OR form of the same condition would become a Filter instead."""
+    query = select(Order).where(Order.user_id == user_id)
+    if status is not None:
+        query = query.where(Order.status == status)
+    if before is not None:
+        query = query.where(tuple_(Order.created_at, Order.id) < before)
+    return query.order_by(Order.created_at.desc(), Order.id.desc()).limit(limit + 1)
+
+
+def encode_cursor(order: Order) -> str:
+    """The position after `order`: base64url of "<created_at ISO 8601 with offset>|<id>". Not signed: it
+    only says where to start, and the query is always limited to the caller's orders."""
+    return base64.urlsafe_b64encode(f"{order.created_at.isoformat()}|{order.id}".encode()).decode()
+
+
+def decode_cursor(cursor: str) -> tuple[datetime, int]:
+    """The (created_at, id) in a cursor. ValueError for anything else.
+
+    The cursor must be base64 with its padding. encode_cursor writes the URL-safe alphabet (- and _),
+    but the standard one (+ and /) is accepted too: b64decode with altchars maps - and _ onto + and /
+    before it validates. Any other character is refused (validate=True). The decoded bytes must be
+    UTF-8 with exactly one "|". The id must be 1 to 10 ASCII digits within 1..2147483647 (orders.id is
+    an integer column). The timestamp must parse with fromisoformat and carry an offset (a naive one
+    would depend on the session time zone), and its UTC value must lie inside the datetime range."""
+    raw = base64.b64decode(cursor.encode("ascii"), altchars=b"-_", validate=True).decode("utf-8")
+    created_text, separator, id_text = raw.partition("|")
+    if not separator or "|" in id_text or not re.fullmatch(r"[0-9]{1,10}", id_text):
+        raise ValueError("invalid cursor")
+    order_id = int(id_text)
+    created_at = datetime.fromisoformat(created_text)
+    if not 1 <= order_id <= 2147483647 or created_at.utcoffset() is None:
+        raise ValueError("invalid cursor")
+    try:
+        created_at.astimezone(UTC)
+    except OverflowError:
+        raise ValueError("invalid cursor") from None
+    return created_at, order_id
+
+
+async def get_order_history(
+    session: AsyncSession,
+    user_id: int,
+    limit: int,
+    status: OrderState | None = None,
+    before: tuple[datetime, int] | None = None,
+) -> tuple[list[Order], str | None]:
+    """One page of the user's orders and the cursor of the next page (None on the last page). One query."""
+    orders = list((await session.execute(order_history_query(user_id, limit, status, before))).scalars())
+    if len(orders) <= limit:
+        return orders, None
+    page = orders[:limit]
+    return page, encode_cursor(page[-1])

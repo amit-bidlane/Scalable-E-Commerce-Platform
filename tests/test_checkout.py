@@ -53,6 +53,7 @@ ORDER_KEYS = {
     "provider_payment_id",
     "total_amount",
     "shipping_address",
+    "created_at",
 }
 RESPONSE_KEYS = {
     "order",
