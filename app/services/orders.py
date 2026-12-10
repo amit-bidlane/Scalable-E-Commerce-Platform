@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 from sqlalchemy import Select, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.core.logging import configure_logging
 from app.models.order import Order, OrderItem, OrderState
@@ -163,6 +164,17 @@ def decode_cursor(cursor: str) -> tuple[datetime, int]:
     except OverflowError:
         raise ValueError("invalid cursor") from None
     return created_at, order_id
+
+
+async def get_order_for_user(session: AsyncSession, order_id: int, user_id: int) -> Order | None:
+    """The order with its items, or None when there is no such order or it belongs to someone else.
+
+    One statement finds the order by id and user together, so the owner is part of the query. The items are
+    then loaded for that order only."""
+    result = await session.execute(
+        select(Order).options(selectinload(Order.items)).where(Order.id == order_id, Order.user_id == user_id)
+    )
+    return result.scalar_one_or_none()
 
 
 async def get_order_history(

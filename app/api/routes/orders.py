@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.session import get_db_session
@@ -7,6 +7,7 @@ from app.models.order import OrderState
 from app.models.user import User
 from app.schemas.order import (
     OrderCreateRequest,
+    OrderDetailRead,
     OrderHistoryResponse,
     OrderRead,
     PaymentOrderCreateResponse,
@@ -46,6 +47,28 @@ async def list_orders(
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid cursor.") from None
     orders, next_cursor = await order_service.get_order_history(session, current_user.id, limit, order_status, before)
     return OrderHistoryResponse(items=[OrderRead.model_validate(o) for o in orders], next_cursor=next_cursor)
+
+
+@router.get(
+    "/orders/{order_id}",
+    response_model=OrderDetailRead,
+    tags=["orders"],
+    summary="Get My Order",
+    description=(
+        "One of the authenticated user's own orders, with its line items. An order that does not exist and an "
+        "order that belongs to someone else give the same 404."
+    ),
+    response_description="The order and its items.",
+)
+async def get_order(
+    order_id: int = Path(ge=1, le=2147483647),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> OrderDetailRead:
+    order = await order_service.get_order_for_user(session, order_id, current_user.id)
+    if order is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
+    return OrderDetailRead.model_validate(order)
 
 
 @router.post(

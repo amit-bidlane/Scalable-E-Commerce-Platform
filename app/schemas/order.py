@@ -24,6 +24,18 @@ class OrderRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class OrderItemRead(BaseModel):
+    product_id: int
+    quantity: int
+    unit_price: Decimal
+
+    model_config = {"from_attributes": True}
+
+
+class OrderDetailRead(OrderRead):
+    items: list[OrderItemRead]
+
+
 class OrderHistoryResponse(BaseModel):
     items: list[OrderRead]
     next_cursor: str | None = None

@@ -55,6 +55,7 @@ class Order(TimestampMixin, Base):
     items: Mapped[list["OrderItem"]] = relationship(
         back_populates="order",
         cascade="all, delete-orphan",
+        order_by="OrderItem.id",
     )
 
 
