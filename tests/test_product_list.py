@@ -1,20 +1,23 @@
-"""Characterization of GET /products and GET /products/search as they are before pagination (Sprint 2, Task 8).
+"""Characterization of GET /products and GET /products/search (Sprint 2, Task 8).
 
-These tests describe what the two routes do today, so that the pagination change can be told apart from an
-accident. They pass on the current code. Against a real PostgreSQL, with the same TEST_* settings and
-fixtures as test_regressions.py. Redis is not connected here (the default test setup), so every request reads
-the database.
+These tests were written before pagination, so that the pagination change could be told apart from an
+accident; the pagination commit changed the list route on purpose (see the end of this docstring). Against a
+real PostgreSQL, with the same TEST_* settings and fixtures as test_regressions.py. Redis is not connected
+here (the default test setup), so every request reads the database.
 
-Pinned: the response is a JSON array of ProductRead; newest first by created_at; the filters (search on
-name, description and sku, case-insensitive substring; category_id; min_price and max_price, both
-inclusive) and how they combine; a product in two categories appears once when filtered by one of them;
-every matching product is returned, with no limit; the validation of the query parameters.
+Pinned: the list returns an envelope {"items", "next_cursor"} of ProductRead and /search a JSON array;
+newest first by created_at; the filters (search on name, description and sku, case-insensitive substring;
+category_id; min_price and max_price, both inclusive) and how they combine; a product in two categories
+appears once when filtered by one of them; the list returns 20 products by default and /search every one;
+the validation of the query parameters.
 
-Not pinned on purpose: the order of products with an equal created_at (the sort has no id tie-break), and
+Not pinned on purpose: the order of products with an equal created_at (the pagination tests pin it), and
 the order of category_ids inside a product.
 
-test_every_matching_product_is_returned_without_a_limit describes the behaviour the pagination commit changes
-on purpose; it is replaced there.
+Changed on purpose by the pagination commit: get_list returns body["items"], the shape test checks the
+envelope, the two tests that run on both routes read the items of the list, and
+test_every_matching_product_is_returned_without_a_limit became
+test_the_list_returns_20_by_default_and_the_search_returns_every_product.
 """
 
 import itertools
@@ -83,7 +86,7 @@ async def make_product(
 async def get_list(client, **params):
     response = await client.get(LIST, params=params)
     assert response.status_code == 200, response.text
-    return response.json()
+    return response.json()["items"]
 
 
 async def get_search(client, **params):
@@ -96,6 +99,11 @@ def ids(body: list[dict]) -> list[int]:
     return [product["id"] for product in body]
 
 
+def products_of(route: str, body):
+    """The products in a response: the list route wraps them in an envelope, /search returns a bare array."""
+    return body["items"] if route == LIST else body
+
+
 # ---------------------------------------------------------------------------- shape
 
 
@@ -104,13 +112,15 @@ async def test_an_empty_catalog_is_an_empty_array(client, maker) -> None:
     assert await get_search(client) == []
 
 
-async def test_the_response_is_an_array_of_products_with_these_fields(client, maker) -> None:
+async def test_the_response_is_an_envelope_of_products_with_these_fields(client, maker) -> None:
     category = await make_category(maker)
     product = await make_product(
         maker, name="Keyboard", description="Clicky", sku="KB-1", price="49.90", categories=(category,)
     )
 
-    body = await get_list(client)
+    envelope = (await client.get(LIST)).json()
+    assert set(envelope) == {"items", "next_cursor"} and envelope["next_cursor"] is None
+    body = envelope["items"]
 
     assert isinstance(body, list) and len(body) == 1
     assert set(body[0]) == KEYS
@@ -137,7 +147,7 @@ async def test_products_come_newest_first_by_created_at(client, maker, route) ->
     response = await client.get(route)
 
     assert response.status_code == 200, response.text
-    assert ids(response.json()) == [newest, middle, oldest]
+    assert ids(products_of(route, response.json())) == [newest, middle, oldest]
 
 
 # --------------------------------------------------------------------------- filters
@@ -186,7 +196,7 @@ async def test_a_product_in_two_categories_filtered_by_one_appears_once(client, 
     response = await client.get(route, params={"category_id": first})
 
     assert response.status_code == 200, response.text
-    body = response.json()
+    body = products_of(route, response.json())
     assert ids(body) == [in_both, only_first]  # each once, newest first
     assert set(body[0]["category_ids"]) == {first, second}  # the product still lists both of its categories
 
@@ -242,14 +252,13 @@ async def test_the_list_and_the_search_return_the_same_products_for_the_same_fil
     assert len(listed) == 3
 
 
-# ------------------------------------------------------------------------ no limit
+# ------------------------------------------------------------------------ default limit
 
 
-async def test_every_matching_product_is_returned_without_a_limit(client, maker) -> None:
+async def test_the_list_returns_20_by_default_and_the_search_returns_every_product(client, maker) -> None:
     created = [await make_product(maker, minutes=minutes) for minutes in range(25)]
 
-    assert set(ids(await get_list(client))) == set(created)
-    assert len(await get_list(client)) == 25
+    assert ids(await get_list(client)) == list(reversed(created))[:20]  # the 20 newest
     assert len(await get_search(client)) == 25
 
 

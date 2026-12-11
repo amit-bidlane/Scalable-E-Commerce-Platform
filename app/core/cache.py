@@ -78,6 +78,7 @@ def get_product_list_cache_key(
     category_id: int | None = None,
     min_price: Decimal | None = None,
     max_price: Decimal | None = None,
+    limit: int = 20,
 ) -> str:
     return ":".join(
         [
@@ -86,6 +87,7 @@ def get_product_list_cache_key(
             str(category_id or ""),
             "" if min_price is None else str(min_price),
             "" if max_price is None else str(max_price),
+            str(limit),
         ]
     )
 

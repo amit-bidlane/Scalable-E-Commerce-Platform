@@ -162,6 +162,10 @@ The coverage gate is 71% and will be raised as tests are added. The last full ru
 
 Admin-only product mutations are protected by RBAC.
 
+`GET /api/v1/products` returns one page of products, newest first (ties broken by id), as an envelope: `{"items": [...], "next_cursor": "..." | null}`. **This is a breaking change:** the response used to be a bare array of all matching products. `limit` is 1 to 100 (default 20); `search`, `category_id`, `min_price` and `max_price` filter as before and combine with paging. To get the next page, pass the response's `next_cursor` as `cursor` (null on the last page; an invalid cursor is 422). Only the first page (no `cursor`) is cached in Redis; creating, updating or deleting a product clears the cached lists.
+
+`GET /api/v1/products/search` is unchanged: a bare array of every matching product, with no limit and no cursor.
+
 ### Cart
 
 - `GET /api/v1/cart`

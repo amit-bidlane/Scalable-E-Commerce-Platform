@@ -30,7 +30,7 @@ async def make_product(maker, *, price: str = "10.00") -> int:
 async def listed_ids(client, **params) -> list[int]:
     response = await client.get(PRODUCTS, params=params)
     assert response.status_code == 200, response.text
-    return [product["id"] for product in response.json()]
+    return [product["id"] for product in response.json()["items"]]
 
 
 @pytest.mark.parametrize("parameter", ["max_price", "min_price"])

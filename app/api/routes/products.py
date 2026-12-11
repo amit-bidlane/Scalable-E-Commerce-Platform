@@ -1,7 +1,9 @@
+from datetime import datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import delete, or_, select
+from pydantic import BaseModel
+from sqlalchemy import delete, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -20,8 +22,14 @@ from app.models.category import Category
 from app.models.product import Product
 from app.models.user import User
 from app.schemas.product import ProductCreate, ProductRead, ProductUpdate
+from app.services.orders import decode_cursor, encode_cursor
 
 router = APIRouter(prefix="/products", tags=["products"])
+
+
+class ProductListResponse(BaseModel):
+    items: list[ProductRead]
+    next_cursor: str | None
 
 
 @router.get(
@@ -52,42 +60,67 @@ async def search_products(
 
 @router.get(
     "",
-    response_model=list[ProductRead],
+    response_model=ProductListResponse,
     summary="List Products",
-    description="Returns product catalog entries, optionally filtered and served through the Redis caching layer.",
-    response_description="Product list response, potentially served from cache.",
+    description=(
+        "Returns one page of the product catalog, newest first, optionally filtered. limit is 1 to 100 "
+        "(default 20). To get the next page, pass the response's next_cursor as cursor; next_cursor is null "
+        "on the last page. An invalid cursor is 422. The first page (no cursor) is served through the Redis "
+        "caching layer."
+    ),
+    response_description="One page of products and the cursor of the next page.",
 )
 async def list_products(
     search: str | None = Query(default=None, min_length=1),
     category_id: int | None = Query(default=None, ge=1),
     min_price: Decimal | None = Query(default=None, ge=0),
     max_price: Decimal | None = Query(default=None, ge=0),
+    limit: int = Query(default=20, ge=1, le=100),
+    cursor: str | None = Query(default=None),
     session: AsyncSession = Depends(get_db_session),
-) -> list[ProductRead]:
-    cache_key = get_product_list_cache_key(
-        search=search,
-        category_id=category_id,
-        min_price=min_price,
-        max_price=max_price,
-    )
-    cached_products = await redis_cache.get_json(cache_key)
-    if cached_products is not None:
-        return [ProductRead.model_validate(product) for product in cached_products]
+) -> ProductListResponse:
+    before = None
+    cache_key = None
+    if cursor is None:
+        # Only the first page is cached; a request with a cursor never reads or writes the cache.
+        cache_key = get_product_list_cache_key(
+            search=search,
+            category_id=category_id,
+            min_price=min_price,
+            max_price=max_price,
+            limit=limit,
+        )
+        cached_page = await redis_cache.get_json(cache_key)
+        if cached_page is not None:
+            return ProductListResponse.model_validate(cached_page)
+    else:
+        try:
+            before = decode_cursor(cursor)
+        except ValueError:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_CONTENT, detail="Invalid cursor.") from None
 
+    # One row more than the page, to know whether a next page exists without a count.
     products = await _search_products(
         session=session,
         search=search,
         category_id=category_id,
         min_price=min_price,
         max_price=max_price,
+        limit=limit + 1,
+        before=before,
     )
-    serialized_products = [_serialize_product(product).model_dump(mode="json") for product in products]
-    await redis_cache.set_json(
-        cache_key,
-        serialized_products,
-        ttl_seconds=settings.product_cache_ttl_seconds,
-    )
-    return [ProductRead.model_validate(product) for product in serialized_products]
+    next_cursor = None
+    if len(products) > limit:
+        products = products[:limit]
+        next_cursor = encode_cursor(products[-1])  # the last row that is returned, not the extra one
+    page = ProductListResponse(items=[_serialize_product(product) for product in products], next_cursor=next_cursor)
+    if cache_key is not None:
+        await redis_cache.set_json(
+            cache_key,
+            page.model_dump(mode="json"),
+            ttl_seconds=settings.product_cache_ttl_seconds,
+        )
+    return page
 
 
 @router.get(
@@ -244,6 +277,8 @@ async def _search_products(
     category_id: int | None = None,
     min_price: Decimal | None = None,
     max_price: Decimal | None = None,
+    limit: int | None = None,
+    before: tuple[datetime, int] | None = None,
 ) -> list[Product]:
     query = select(Product).options(selectinload(Product.categories))
 
@@ -262,9 +297,15 @@ async def _search_products(
     if max_price is not None:
         query = query.where(Product.price <= max_price)
 
-    query = query.order_by(Product.created_at.desc()).distinct()
+    # `before` is the (created_at, id) of the last product of the previous page. No DISTINCT: the primary key
+    # of product_categories is (product_id, category_id), so the category join gives a product once.
+    if before is not None:
+        query = query.where(tuple_(Product.created_at, Product.id) < before)
+    query = query.order_by(Product.created_at.desc(), Product.id.desc())
+    if limit is not None:
+        query = query.limit(limit)
     result = await session.execute(query)
-    return list(result.scalars().unique().all())
+    return list(result.scalars().all())
 
 
 def _serialize_product(product: Product) -> ProductRead:
