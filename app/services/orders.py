@@ -2,6 +2,7 @@ import base64
 import re
 from datetime import UTC, datetime
 
+from fastapi import HTTPException, status
 from sqlalchemy import Select, select, text, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -65,6 +66,44 @@ async def cancel_order(session: AsyncSession, order_id: int) -> bool:
     )
     await session.commit()
     return True
+
+
+# The status changes an admin may make: target -> the one status it may come from. Any other target is refused.
+STATUS_TRANSITIONS = {OrderState.SHIPPED: OrderState.PAID, OrderState.CANCELLED: OrderState.PENDING}
+
+
+async def change_order_status(session: AsyncSession, order_id: int, target: OrderState) -> Order:
+    """Move an order to `target` if STATUS_TRANSITIONS allows it, and return the order.
+
+    SHIPPED is one conditional UPDATE (only a PAID order matches). CANCELLED is cancel_order, which also gives
+    the reserved stock back. Any other target runs no update. When nothing changed, the order is read once:
+    no row is 404, otherwise 409 with the status it has now. Not owner-scoped: the route is admin only."""
+    changed = False
+    if target == OrderState.CANCELLED:
+        changed = await cancel_order(session, order_id)
+    elif target == OrderState.SHIPPED:
+        shipped = (
+            await session.execute(
+                update(Order)
+                .where(Order.id == order_id, Order.status == STATUS_TRANSITIONS[target])
+                .values(status=target)
+                .returning(Order.id)
+                .execution_options(synchronize_session=False)
+            )
+        ).scalar_one_or_none()
+        if shipped is not None:
+            await session.commit()
+            changed = True
+
+    order = (await session.execute(select(Order).where(Order.id == order_id))).scalar_one_or_none()
+    if order is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
+    if not changed:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"Order is {order.status.value}; it cannot be changed to {target.value}.",
+        )
+    return order
 
 
 async def expire_pending_orders(maker, minutes: int) -> tuple[int, int, int]:

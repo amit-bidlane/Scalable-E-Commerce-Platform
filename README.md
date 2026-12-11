@@ -175,6 +175,7 @@ Login is required and the cart is always the caller's own. The cart shows the pr
 
 - `GET /api/v1/orders`
 - `GET /api/v1/orders/{order_id}`
+- `PATCH /api/v1/orders/{order_id}/status` (admin only)
 - `POST /api/v1/orders`
 - `POST /api/v1/payments/webhooks/{provider}`
 
@@ -183,6 +184,8 @@ Orders are marked `PAID` only after verified webhook processing.
 `GET /api/v1/orders` lists the caller's own orders, newest first, without line items. `limit` is 1 to 100 (default 20), `status` keeps one order state, and the response's `next_cursor` is passed back as `cursor` for the next page (null on the last page; an invalid cursor is 422). The `order` object of `POST /api/v1/orders` includes `created_at`.
 
 `GET /api/v1/orders/{order_id}` returns one of the caller's own orders with its line items (`product_id`, `quantity`, `unit_price`), in any status. An order that does not exist and an order that belongs to someone else both give the same 404; an id outside 1 to 2147483647 or not a number is 422.
+
+`PATCH /api/v1/orders/{order_id}/status` with `{"status": "SHIPPED"}` or `{"status": "CANCELLED"}` is for admins only and works on any user's order. Only PAID to SHIPPED and PENDING to CANCELLED are allowed, and a cancel gives the reserved stock back. Every other change, the same status included, is 409 with the current status in the detail; an unknown status is 422 and an unknown order is 404.
 
 `POST /api/v1/orders` accepts an optional `Idempotency-Key` header (8 to 64 characters: letters, digits, `-` and `_`; anything else is 422). Use a new key for each checkout attempt.
 

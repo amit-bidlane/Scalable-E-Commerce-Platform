@@ -24,6 +24,10 @@ class OrderRead(BaseModel):
     model_config = {"from_attributes": True}
 
 
+class OrderStatusUpdate(BaseModel):
+    status: OrderState
+
+
 class OrderItemRead(BaseModel):
     product_id: int
     quantity: int

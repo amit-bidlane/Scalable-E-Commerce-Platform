@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query, Request, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.rbac import admin_required
 from app.db.session import get_db_session
 from app.dependencies import get_current_user
 from app.models.order import OrderState
@@ -10,6 +11,7 @@ from app.schemas.order import (
     OrderDetailRead,
     OrderHistoryResponse,
     OrderRead,
+    OrderStatusUpdate,
     PaymentOrderCreateResponse,
     PaymentWebhookResponse,
 )
@@ -69,6 +71,29 @@ async def get_order(
     if order is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Order not found.")
     return OrderDetailRead.model_validate(order)
+
+
+@router.patch(
+    "/orders/{order_id}/status",
+    response_model=OrderRead,
+    tags=["orders"],
+    summary="Change Order Status",
+    description=(
+        "Admin-only endpoint to change any user's order status. Allowed: PAID to SHIPPED, and PENDING to "
+        "CANCELLED, which gives the reserved stock back. Any other change, the same status included, is 409 "
+        "with the current status in the detail. An unknown order is 404."
+    ),
+    response_description="The order with its new status.",
+)
+@admin_required
+async def update_order_status(
+    payload: OrderStatusUpdate,
+    order_id: int = Path(ge=1, le=2147483647),
+    session: AsyncSession = Depends(get_db_session),
+    current_user: User = Depends(get_current_user),
+) -> OrderRead:
+    order = await order_service.change_order_status(session, order_id, payload.status)
+    return OrderRead.model_validate(order)
 
 
 @router.post(
