@@ -1,3 +1,4 @@
+from datetime import datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, Field
@@ -18,8 +19,30 @@ class OrderRead(BaseModel):
     provider_payment_id: str | None = None
     total_amount: Decimal
     shipping_address: str
+    created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+class OrderStatusUpdate(BaseModel):
+    status: OrderState
+
+
+class OrderItemRead(BaseModel):
+    product_id: int
+    quantity: int
+    unit_price: Decimal
+
+    model_config = {"from_attributes": True}
+
+
+class OrderDetailRead(OrderRead):
+    items: list[OrderItemRead]
+
+
+class OrderHistoryResponse(BaseModel):
+    items: list[OrderRead]
+    next_cursor: str | None = None
 
 
 class PaymentOrderCreateResponse(BaseModel):
