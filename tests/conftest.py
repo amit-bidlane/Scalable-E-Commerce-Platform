@@ -89,8 +89,15 @@ from app.core.config import settings  # noqa: E402
 from app.core.messaging import rabbitmq_client  # noqa: E402
 from app.core.rate_limiter import limiter  # noqa: E402
 from app.main import app  # noqa: E402
+from app.db.base import Base  # noqa: E402
+from sqlalchemy import DDL, event  # noqa: E402
 
 check_settings_match(_expected_env, settings)
+
+# The product search indexes need the pg_trgm extension, and the database fixture runs DROP SCHEMA public
+# CASCADE, which drops it. So it is created again before every create_all. Production gets it from the
+# migration; this hook is for the tests only.
+event.listen(Base.metadata, "before_create", DDL("CREATE EXTENSION IF NOT EXISTS pg_trgm"))
 
 
 def _refuse_real_provider_call(*args, **kwargs):

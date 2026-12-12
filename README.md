@@ -73,6 +73,8 @@ If you are running migrations manually inside the app container:
 alembic upgrade head
 ```
 
+Migration `20261212_0009` runs `CREATE EXTENSION IF NOT EXISTS pg_trgm` for the product search indexes, so the database role that runs the migrations needs permission to create that extension (not tested on any managed provider).
+
 ## Local Development
 
 Install dependencies:
