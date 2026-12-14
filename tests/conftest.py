@@ -1,4 +1,5 @@
 import os
+import time
 from collections.abc import Mapping
 from urllib.parse import urlsplit
 
@@ -83,6 +84,7 @@ os.environ.update(DUMMY_PROVIDER_ENV)
 import pytest  # noqa: E402
 import razorpay  # noqa: E402
 import stripe  # noqa: E402
+from limits.storage import RedisStorage  # noqa: E402
 
 from app.core.cache import redis_cache  # noqa: E402
 from app.core.config import settings  # noqa: E402
@@ -114,11 +116,32 @@ def block_real_provider_calls(monkeypatch):
     monkeypatch.setattr(stripe.PaymentIntent, "retrieve", _refuse_real_provider_call)
 
 
+def _check_limiter_redis(storage) -> None:
+    """limiter.reset() deletes every LIMITS:* key on the limiter's Redis, so refuse any Redis but the test one."""
+    kwargs = storage.storage.connection_pool.connection_kwargs
+    actual = (kwargs.get("host"), kwargs.get("port"), kwargs.get("db"))
+    expected = ("localhost", 45379, 5)
+    if os.environ.get("CI"):  # CI's own throwaway service, see resolve_test_env
+        url = urlsplit(_expected_env["REDIS_URL"])
+        expected = (url.hostname, url.port, int(url.path.lstrip("/")))
+    assert actual == expected, f"limiter.reset() refused: the limiter's Redis is {actual}, expected {expected}"
+
+
 @pytest.fixture(autouse=True)
 def reset_rate_limiter():
-    """The limiter keeps its counters in memory for the whole pytest process, and every test that registers a
-    user hits it from the same IP. Without this, the registrations of earlier tests count against later
-    ones and they fail with 429 once the suite is big enough. The limiter stays enabled."""
+    """The limiter keeps its counters for the whole pytest process (in Redis they even outlive it), and every
+    test that registers a user hits it from the same IP. Without this, the registrations of earlier tests count
+    against later ones and they fail with 429 once the suite is big enough. The limiter stays enabled."""
+    # What a fallback leaves behind: the "Redis is dead" flag, the probe delay and the in-memory counters.
+    limiter._storage_dead = False
+    limiter._Limiter__check_backend_count = 0
+    limiter._Limiter__last_check_backend = time.time()
+    if limiter._fallback_limiter is not None:
+        limiter._fallback_storage.reset()
+    if isinstance(limiter._storage, RedisStorage):
+        _check_limiter_redis(limiter._storage)
+        if not limiter._storage.check():
+            return  # Redis is down, so nothing was counted there, and reset() would raise
     limiter.reset()
 
 
