@@ -1,8 +1,9 @@
 """Rate limiter: counters in Redis, an in-memory fallback, and no limiter work on undecorated routes.
 
-The limit here is settings.rate_limit_per_minute, the one login has today. The routes' services are stubbed,
-so no Postgres is used. Redis is the throwaway one from TEST_REDIS_URL; the autouse fixture in conftest.py
-clears its limiter keys and the fallback state before every test.
+Login and register allow 10 a minute (AUTH_RATE_LIMIT_PER_MINUTE), refresh 30, the Google routes and the
+product search use settings.rate_limit_per_minute. The routes' services are stubbed, so no Postgres is used. Redis is
+the throwaway one from TEST_REDIS_URL; the autouse fixture in conftest.py clears its limiter keys and the fallback state
+before every test.
 
 "Unreachable" is a local port nothing listens on; "hung" is a local socket that accepts and never answers.
 No test waits for a window to end: the Redis key is expired, and the in-memory storage gets a later clock.
@@ -19,6 +20,7 @@ from httpx import ASGITransport, AsyncClient
 from limits.storage import MemoryStorage, RedisStorage
 from limits.strategies import FixedWindowRateLimiter
 from redis.asyncio import Redis
+from redis.exceptions import RedisError
 
 from app.core.cache import invalidate_product_cache, redis_cache
 from app.core.config import settings
@@ -27,12 +29,26 @@ from app.main import app
 from app.models.user import User, UserRole
 from tests.test_regressions import REDIS_URL
 
-LIMIT = settings.rate_limit_per_minute
+LIMIT = 10  # login and register: the default of AUTH_RATE_LIMIT_PER_MINUTE
+REFRESH_LIMIT = 30
+PUBLIC_LIMIT = settings.rate_limit_per_minute  # the Google routes and the product search
 IP = "203.0.113.10"  # documentation address ranges
 OTHER_IP = "203.0.113.20"
 LOGIN = "/api/v1/auth/login"
+REGISTER = "/api/v1/auth/register"
+REFRESH = "/api/v1/auth/refresh"
+GOOGLE_LOGIN = "/api/v1/auth/google/login"
+GOOGLE_CALLBACK = "/api/v1/auth/google/callback"
+SEARCH = "/api/v1/products/search"
 WEBHOOK = "/api/v1/payments/webhooks/razorpay"
-LOGIN_KEY = f"LIMITS:LIMITER/{IP}/{LOGIN}/{LIMIT}/1/minute"
+TOO_MANY = {"detail": "Too many requests. Try again later."}
+
+
+def limiter_key(path: str, limit: int) -> str:
+    return f"LIMITS:LIMITER/{IP}/{path}/{limit}/1/minute"
+
+
+LOGIN_KEY = limiter_key(LOGIN, LIMIT)
 FALLBACK_LOG = "Rate limit storage unreachable"
 TIMEOUT = 0.25
 RESERVED_PORTS = {5432, 6379, 45432, 45379}
@@ -52,7 +68,21 @@ def stub_services(monkeypatch):
     async def process_payment_webhook(**kwargs):
         return True, "Processed."
 
+    async def register_user(payload, session):
+        return user
+
+    async def refresh_access_token(refresh_token):
+        return {"access_token": "access", "refresh_token": "refresh", "token_type": "bearer"}
+
+    async def search_products(**kwargs):
+        return []
+
     monkeypatch.setattr("app.api.routes.auth.authenticate_user", authenticate_user)
+    monkeypatch.setattr("app.api.routes.auth.register_user", register_user)
+    monkeypatch.setattr("app.api.routes.auth.refresh_access_token", refresh_access_token)
+    monkeypatch.setattr("app.api.routes.auth.build_google_authorization_url", lambda: ("https://example.com", "state"))
+    monkeypatch.setattr("app.api.routes.auth.exchange_google_code", lambda code, state: {"message": "ok"})
+    monkeypatch.setattr("app.api.routes.products._search_products", search_products)
     monkeypatch.setattr("app.api.routes.orders.process_payment_webhook", process_payment_webhook)
 
 
@@ -80,6 +110,28 @@ async def logins(client: AsyncClient, count: int) -> list[int]:
         statuses.append(await login(client))
         if statuses[-1] >= 500:
             break  # an error, not a limit: the remaining requests would only repeat it
+    return statuses
+
+
+async def send(client: AsyncClient, path: str):
+    """One request to a limited route, with a body the route accepts."""
+    if path == LOGIN:
+        return await client.post(path, data={"username": "a@example.com", "password": "Password123"})
+    if path == REGISTER:
+        return await client.post(path, json={"email": "a@example.com", "password": "Password123"})
+    if path == REFRESH:
+        return await client.post(path, json={"refresh_token": "a-refresh-token"})
+    if path == GOOGLE_CALLBACK:
+        return await client.post(path, json={"code": "code", "state": "state"})
+    return await client.get(path)
+
+
+async def statuses_of(client: AsyncClient, path: str, count: int) -> list[int]:
+    statuses = []
+    for _ in range(count):
+        statuses.append((await send(client, path)).status_code)
+        if statuses[-1] >= 500:
+            break
     return statuses
 
 
@@ -302,9 +354,9 @@ async def test_the_fallback_state_does_not_leak_into_the_next_test(monkeypatch, 
 
 async def test_the_webhook_is_never_limited(store) -> None:
     async with client_for() as client:
-        statuses = [await webhook(client) for _ in range(LIMIT + 1)]
+        statuses = [await webhook(client) for _ in range(PUBLIC_LIMIT + 1)]
 
-    assert statuses == [200] * (LIMIT + 1)
+    assert statuses == [200] * (PUBLIC_LIMIT + 1)
     assert await store.keys("LIMITS:*") == []
 
 
@@ -333,3 +385,101 @@ async def test_a_webhook_during_a_fallback_does_not_probe_redis(monkeypatch, cap
     assert probes == []
     assert limiter_state() == before
     assert FALLBACK_LOG not in caplog.text
+
+
+# ------------------------------------------------------------- per-route limits
+
+
+@pytest.mark.parametrize(
+    ("path", "ok", "limit"),
+    [(LOGIN, 200, LIMIT), (REGISTER, 201, LIMIT), (REFRESH, 200, REFRESH_LIMIT)],
+    ids=["login", "register", "refresh"],
+)
+async def test_an_auth_route_refuses_past_its_limit_until_the_window_ends(store, path, ok, limit) -> None:
+    async with client_for() as client:
+        assert await statuses_of(client, path, limit) == [ok] * limit
+        refused = await send(client, path)
+        assert refused.status_code == 429
+        assert refused.json() == TOO_MANY
+        assert 1 <= int(refused.headers["retry-after"]) <= 60
+
+        await store.pexpire(limiter_key(path, limit), 0)
+
+        assert (await send(client, path)).status_code == ok
+
+
+async def test_refresh_still_works_when_the_login_allowance_is_used_up() -> None:
+    async with client_for() as client:
+        assert await logins(client, LIMIT) == [200] * LIMIT
+        assert await login(client) == 429
+        assert (await send(client, REFRESH)).status_code == 200
+
+
+async def test_the_auth_limit_is_read_from_the_setting(monkeypatch) -> None:
+    assert "auth_rate_limit_per_minute" in type(settings).model_fields, "there is no auth_rate_limit_per_minute setting"
+    monkeypatch.setattr(settings, "auth_rate_limit_per_minute", 3)
+
+    async with client_for() as client:
+        assert await statuses_of(client, LOGIN, 4) == [200] * 3 + [429]
+        assert await statuses_of(client, REGISTER, 4) == [201] * 3 + [429]
+        assert await statuses_of(client, REFRESH, 4) == [200] * 4  # refresh does not follow the setting
+
+
+# Redis reports 0 seconds for 499 ms, so this case checks the minimum of 1.
+@pytest.mark.parametrize(
+    ("milliseconds", "expected"), [(30_000, {"29", "30"}), (499, {"1"})], ids=["time left", "at least one"]
+)
+async def test_retry_after_is_the_time_left_in_the_window(store, milliseconds, expected) -> None:
+    async with client_for() as client:
+        assert await logins(client, LIMIT) == [200] * LIMIT
+        await store.pexpire(LOGIN_KEY, milliseconds)
+        refused = await send(client, LOGIN)
+
+    assert refused.status_code == 429
+    assert refused.headers.get("retry-after") in expected
+
+
+async def test_retry_after_is_60_when_redis_fails_while_it_is_read(store, monkeypatch) -> None:
+    def unreachable(key):
+        raise RedisError("gone")
+
+    async with client_for() as client:
+        assert await logins(client, LIMIT) == [200] * LIMIT
+        await store.pexpire(LOGIN_KEY, 30_000)
+        monkeypatch.setattr(limiter._storage, "get_expiry", unreachable)
+        refused = await send(client, LOGIN)
+
+    assert refused.status_code == 429
+    assert refused.headers.get("retry-after") == "60"
+
+
+async def test_retry_after_during_an_outage_comes_from_the_memory_window(monkeypatch) -> None:
+    point_limiter_at(monkeypatch, closed_port())
+
+    async with client_for() as client:
+        assert await logins(client, LIMIT) == [200] * LIMIT
+        expirations = limiter._fallback_storage.expirations
+        for name in list(expirations):
+            expirations[name] = time.time() + 5  # five seconds left in the in-memory window
+        refused = await send(client, LOGIN)
+
+    assert refused.status_code == 429
+    assert refused.headers.get("retry-after") in {"4", "5"}
+
+
+@pytest.mark.parametrize(
+    "path", [GOOGLE_LOGIN, GOOGLE_CALLBACK, SEARCH], ids=["google_login", "google_callback", "search"]
+)
+async def test_google_and_search_keep_the_public_limit(path) -> None:
+    async with client_for() as client:
+        assert await statuses_of(client, path, PUBLIC_LIMIT + 1) == [200] * PUBLIC_LIMIT + [429]
+
+
+async def test_a_429_on_a_public_route_has_the_new_body_and_retry_after() -> None:
+    async with client_for() as client:
+        assert await statuses_of(client, SEARCH, PUBLIC_LIMIT) == [200] * PUBLIC_LIMIT
+        refused = await send(client, SEARCH)
+
+    assert refused.status_code == 429
+    assert refused.json() == TOO_MANY
+    assert 1 <= int(refused.headers["retry-after"]) <= 60

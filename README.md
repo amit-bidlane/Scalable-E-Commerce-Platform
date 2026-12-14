@@ -153,6 +153,8 @@ The coverage gate is 71% and will be raised as tests are added. The last full ru
 - `POST /api/v1/auth/google/callback` (planned, not finished)
 - `GET /api/v1/auth/me`
 
+Login and register each allow 10 requests a minute per client IP (`AUTH_RATE_LIMIT_PER_MINUTE`) and refresh allows 30. Past the limit the answer is 429 with `{"detail": "Too many requests. Try again later."}` and a `Retry-After` header in seconds. People behind one NAT share the allowance.
+
 ### Products
 
 - `GET /api/v1/products`

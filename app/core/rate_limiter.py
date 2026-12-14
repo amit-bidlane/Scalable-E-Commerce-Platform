@@ -1,4 +1,10 @@
-from slowapi import Limiter, _rate_limit_exceeded_handler
+import math
+import time
+
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from redis.exceptions import RedisError
+from slowapi import Limiter
 from slowapi.errors import RateLimitExceeded
 from slowapi.util import get_remote_address
 
@@ -21,8 +27,33 @@ limiter = Limiter(
     in_memory_fallback_enabled=True,
 )
 public_rate_limit = f"{settings.rate_limit_per_minute}/minute"
+refresh_rate_limit = "30/minute"
+
+
+def auth_rate_limit() -> str:
+    """The limit of login and register. slowapi calls this on every request."""
+    return f"{settings.auth_rate_limit_per_minute}/minute"
+
+
+def _seconds_left(request: Request) -> int:
+    """Whole seconds left in the window of the refused request, at least 1."""
+    limit, key_parts = request.state.view_rate_limit
+    try:
+        # limiter.limiter is the in-memory one while Redis is down, which is where the request was counted.
+        reset_at = limiter.limiter.get_window_stats(limit, *key_parts).reset_time
+    except RedisError:
+        return 60  # Redis failed after refusing the request: the longest a window can be
+    return max(1, math.ceil(reset_at - time.time()))
+
+
+def _too_many_requests(request: Request, exc: RateLimitExceeded) -> JSONResponse:
+    return JSONResponse(
+        {"detail": "Too many requests. Try again later."},
+        status_code=429,
+        headers={"Retry-After": str(_seconds_left(request))},
+    )
 
 
 def setup_rate_limiter(app) -> None:
     app.state.limiter = limiter
-    app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
+    app.add_exception_handler(RateLimitExceeded, _too_many_requests)

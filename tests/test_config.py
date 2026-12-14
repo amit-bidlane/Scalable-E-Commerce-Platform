@@ -1,4 +1,5 @@
 import pytest
+from pydantic import ValidationError
 
 from app.core.config import Settings
 
@@ -131,3 +132,24 @@ def test_app_env_is_cleaned_up_and_treated_as_production(env: str) -> None:
         make(env, **DEFAULTS)
 
     assert make(env, **GOOD).app_env == "production"
+
+
+def test_the_auth_rate_limit_is_10_by_default(monkeypatch) -> None:
+    monkeypatch.delenv("AUTH_RATE_LIMIT_PER_MINUTE", raising=False)
+
+    assert getattr(Settings(_env_file=None), "auth_rate_limit_per_minute", None) == 10
+
+
+def test_the_auth_rate_limit_comes_from_the_environment(monkeypatch) -> None:
+    monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MINUTE", "3")
+
+    assert getattr(Settings(_env_file=None), "auth_rate_limit_per_minute", None) == 3
+
+
+def test_an_auth_rate_limit_of_0_is_refused(monkeypatch) -> None:
+    monkeypatch.setenv("AUTH_RATE_LIMIT_PER_MINUTE", "0")
+
+    with pytest.raises(ValidationError) as excinfo:
+        Settings(_env_file=None)
+
+    assert "auth_rate_limit_per_minute" in str(excinfo.value)

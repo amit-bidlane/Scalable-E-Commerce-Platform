@@ -259,7 +259,8 @@ async def test_two_checkouts_for_the_last_unit_let_exactly_one_through(client, m
     assert await order_count(maker) == 1
 
 
-async def test_twenty_checkouts_for_five_units_let_exactly_five_through(client, maker) -> None:
+async def test_twenty_checkouts_for_five_units_let_exactly_five_through(client, maker, monkeypatch) -> None:
+    monkeypatch.setattr(settings, "auth_rate_limit_per_minute", 1000)  # 20 users register from one address
     await warm_pool(maker)
     product = await make_product(maker, stock=5)
     users = [await buyer(client, [(product, 1)]) for _ in range(20)]
@@ -271,10 +272,13 @@ async def test_twenty_checkouts_for_five_units_let_exactly_five_through(client, 
     assert await order_count(maker) == 5
 
 
-async def test_checkouts_with_the_same_products_in_opposite_cart_order_do_not_deadlock(client, maker) -> None:
+async def test_checkouts_with_the_same_products_in_opposite_cart_order_do_not_deadlock(
+    client, maker, monkeypatch
+) -> None:
     """Best effort: ten rounds of two buyers whose carts list the same two products in opposite order.
     A deadlock would show up as a 500 here. A pass does not prove a deadlock is impossible;
     test_checkout_locks_the_products_in_id_order checks the lock order itself."""
+    monkeypatch.setattr(settings, "auth_rate_limit_per_minute", 1000)  # 20 users register from one address
     await warm_pool(maker)
     for _ in range(10):
         low = await make_product(maker, stock=50)
