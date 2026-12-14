@@ -254,6 +254,8 @@ Prometheus-compatible metrics are exposed at:
 
 Application logs are JSON formatted and ready for ELK-style ingestion.
 
+Every response carries an `X-Request-ID` header: the incoming one if it is 1 to 64 letters, digits, `.`, `_` or `-`, otherwise a new one. The API writes one access line per request with `request_id`, `method`, `path`, `status`, `duration_ms` and `client_ip`, and its log records written during the request carry the same `request_id`. The access line has no query string, headers or body. Successful `/health` and `/metrics` requests are logged at `DEBUG`.
+
 ### Nginx
 
 The reverse proxy config is in [nginx/nginx.conf](nginx/nginx.conf).

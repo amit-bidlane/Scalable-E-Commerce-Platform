@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.messaging import rabbitmq_client
 from app.core.rate_limiter import setup_rate_limiter
+from app.core.request_log import RequestLogMiddleware
 
 logger = configure_logging("app.api")
 
@@ -49,6 +50,9 @@ app.include_router(api_router, prefix=settings.api_v1_str)
 
 if settings.enable_metrics:
     Instrumentator().instrument(app).expose(app, include_in_schema=False, should_gzip=True)
+
+# Added last, so it is the outermost of the app's middleware and sees every response.
+app.add_middleware(RequestLogMiddleware)
 
 
 @app.get(
