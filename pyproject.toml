@@ -45,3 +45,6 @@ include = ["app*"]
 pythonpath = ["."]
 asyncio_mode = "auto"
 addopts = "--cov=app --cov-report=term-missing --cov-fail-under=71"
+
+[tool.coverage.run]
+concurrency = ["thread", "greenlet"]
