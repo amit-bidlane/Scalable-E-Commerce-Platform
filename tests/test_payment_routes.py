@@ -15,7 +15,7 @@ def test_create_order_route_returns_provider_payload(monkeypatch) -> None:
             role=UserRole.CUSTOMER,
         )
 
-    async def fake_create_payment_order(payload, session, current_user):
+    async def fake_create_payment_order(payload, session, current_user, idempotency_key, response):
         assert current_user.id == 5
         return {
             "order": {
@@ -26,6 +26,7 @@ def test_create_order_route_returns_provider_payload(monkeypatch) -> None:
                 "provider_payment_id": None,
                 "total_amount": "499.99",
                 "shipping_address": payload.shipping_address,
+                "created_at": "2026-01-01T00:00:00+00:00",
             },
             "provider": "razorpay",
             "provider_order_id": "order_123",

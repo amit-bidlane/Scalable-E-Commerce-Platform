@@ -1,4 +1,5 @@
 import asyncio
+from decimal import Decimal
 
 from app.core.cache import (
     PRODUCT_LIST_CACHE_KEY,
@@ -23,9 +24,10 @@ class FakeRedisClient:
 
 def test_product_cache_key_builders() -> None:
     assert get_product_detail_cache_key(42) == "products:detail:42"
-    assert get_product_list_cache_key(search="phone", category_id=3, min_price=100.0, max_price=500.0) == (
-        "products:list:phone:3:100.0:500.0"
-    )
+    assert get_product_list_cache_key(
+        search="phone", category_id=3, min_price=Decimal("100.0"), max_price=Decimal("500.0"), limit=20
+    ) == ("products:list:phone:3:100.0:500.0:20")
+    assert get_product_list_cache_key(limit=5) == "products:list:::::5"  # no filter, only the limit
 
 
 def test_invalidate_product_cache_removes_list_and_detail_keys() -> None:
