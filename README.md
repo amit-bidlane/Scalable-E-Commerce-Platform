@@ -138,9 +138,10 @@ Coverage is enforced through `pyproject.toml` with:
 
 - `--cov=app`
 - `--cov-report=term-missing`
-- `--cov-fail-under=71`
+- `--cov-fail-under` (the minimum total coverage; its value is set in `pyproject.toml`)
 
-The coverage gate is 71% and will be raised as tests are added. The last full run measured about 73%; the modules below 60% were `app/worker.py` (0%), `app/api/routes/products.py` (31%), `app/core/messaging.py` (53%), `app/core/cache.py` (58%) and `app/services/payments.py` (59%).
+A `pytest` run fails when total coverage is below that minimum.
+The CI test job runs `pytest` with the same setting.
 
 ## Core API Areas
 

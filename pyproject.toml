@@ -44,7 +44,7 @@ include = ["app*"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 asyncio_mode = "auto"
-addopts = "--cov=app --cov-report=term-missing --cov-fail-under=71"
+addopts = "--cov=app --cov-report=term-missing --cov-fail-under=89"
 
 [tool.coverage.run]
 concurrency = ["thread", "greenlet"]
