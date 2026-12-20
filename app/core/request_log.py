@@ -70,5 +70,6 @@ class RequestLogMiddleware:
             )
 
         # Not reached after an exception: the id stays set, so that the server's traceback line carries it.
-        # uvicorn gives each request its own context, so it cannot leak into another request.
+        # Each request runs in its own asyncio task, which works on a copy of the context, so a value set there is
+        # not visible to tasks that already exist.
         request_id_var.reset(token)
