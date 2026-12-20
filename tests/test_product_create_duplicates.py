@@ -2,7 +2,7 @@
 belongs to one product and the SKU to another.
 
 Against a real PostgreSQL, with the same TEST_* settings and fixtures as test_regressions.py. as_admin comes from
-test_product_inventory_validation.py; live_redis is used by the test that reaches the cache invalidation.
+conftest.py; live_redis is used by the test that reaches the cache invalidation.
 """
 
 from decimal import Decimal
@@ -11,7 +11,6 @@ import pytest
 from sqlalchemy import select
 
 from app.models.product import Product
-from tests.test_product_inventory_validation import as_admin  # noqa: F401
 from tests.test_regressions import client, engine, live_redis, maker  # noqa: F401
 
 PRODUCTS = "/api/v1/products"

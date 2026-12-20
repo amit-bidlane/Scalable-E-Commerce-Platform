@@ -156,3 +156,16 @@ def stub_external_infra(monkeypatch):
     monkeypatch.setattr(rabbitmq_client, "close", noop)
     yield
     app.dependency_overrides.clear()
+
+
+@pytest.fixture
+def as_admin():
+    """Act as an admin. conftest.py clears app.dependency_overrides after every test."""
+    from app.dependencies import get_current_user
+    from app.main import app
+    from app.models.user import User, UserRole
+
+    async def admin():
+        return User(id=1, email="admin@example.com", hashed_password="x", role=UserRole.ADMIN)
+
+    app.dependency_overrides[get_current_user] = admin

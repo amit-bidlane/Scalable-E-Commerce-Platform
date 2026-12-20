@@ -2,7 +2,7 @@
 changes nothing. A product can send its own slug and SKU again.
 
 Against a real PostgreSQL, with the same TEST_* settings and fixtures as test_regressions.py. as_admin comes from
-test_product_inventory_validation.py; live_redis is used by the tests that reach the cache invalidation.
+conftest.py; live_redis is used by the tests that reach the cache invalidation.
 """
 
 from decimal import Decimal
@@ -13,7 +13,6 @@ from sqlalchemy.orm import selectinload
 
 from app.models.category import Category
 from app.models.product import Product
-from tests.test_product_inventory_validation import as_admin  # noqa: F401
 from tests.test_regressions import client, engine, live_redis, maker  # noqa: F401
 
 PRODUCTS = "/api/v1/products"
