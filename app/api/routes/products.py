@@ -221,6 +221,12 @@ async def update_product(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Product not found.")
 
     updates = payload.model_dump(exclude_unset=True, exclude={"category_ids"})
+    if "slug" in updates or "sku" in updates:
+        # A field that is not in the request compares as IS NULL, which matches nothing: both columns are NOT NULL.
+        same_value = or_(Product.slug == updates.get("slug"), Product.sku == updates.get("sku"))
+        existing = await session.execute(select(Product.id).where(same_value, Product.id != product_id).limit(1))
+        if existing.scalar_one_or_none() is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Product slug or SKU already exists.")
     for field, value in updates.items():
         setattr(product, field, value)
 
