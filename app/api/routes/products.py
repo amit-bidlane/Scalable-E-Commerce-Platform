@@ -167,7 +167,7 @@ async def create_product(
     current_user: User = Depends(get_current_user),
 ) -> Product:
     existing = await session.execute(
-        select(Product).where(or_(Product.slug == payload.slug, Product.sku == payload.sku))
+        select(Product.id).where(or_(Product.slug == payload.slug, Product.sku == payload.sku)).limit(1)
     )
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Product slug or SKU already exists.")
