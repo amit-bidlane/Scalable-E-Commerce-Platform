@@ -24,7 +24,6 @@ from sqlalchemy import text
 
 from tests.test_migration_orders_index import connect, orders, version
 from tests.test_regressions import PG_HOST, PG_PASSWORD, PG_PORT, PG_USER, REPO_ROOT
-from tests.test_regressions import engine, maker  # noqa: F401  (fixtures: the create_all schema)
 
 PREVIOUS = "20261203_0006"
 REVISION = "20261204_0007"

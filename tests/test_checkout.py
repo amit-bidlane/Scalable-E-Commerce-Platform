@@ -38,10 +38,9 @@ from sqlalchemy.exc import DBAPIError
 from app.core.config import settings
 from app.models.order import Order, OrderItem
 
-# The database fixtures live in test_regressions.py; the cart and cancel helpers in their own test files.
+# The cart and cancel helpers live in their own test files.
 from tests.test_cart import add, get_cart, make_product, money, new_user, set_price
 from tests.test_order_cancel import cancel, stocks, warm_pool  # noqa: F401
-from tests.test_regressions import client, engine, maker  # noqa: F401
 
 ORDERS = "/api/v1/orders"
 SHIPPING = "12 Test Street"

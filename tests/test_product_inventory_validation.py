@@ -8,9 +8,6 @@ from decimal import Decimal
 
 from sqlalchemy import select
 
-# The database fixtures live in test_regressions.py; importing them here avoids copying them.
-from tests.test_regressions import client, engine, maker  # noqa: F401
-
 
 async def test_create_rejects_a_negative_inventory_count_with_422(client, maker, as_admin) -> None:
     body = {"name": "P", "slug": "p", "sku": "P-1", "price": "10.00", "inventory_count": -1}

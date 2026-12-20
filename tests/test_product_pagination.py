@@ -24,7 +24,6 @@ from sqlalchemy import event
 
 from app.services.orders import decode_cursor
 from tests.test_product_list import KEYS, LIST, SEARCH, T0, make_category, make_product
-from tests.test_regressions import client, engine, live_redis, maker  # noqa: F401
 from tests.test_security_access import admin_headers
 
 INDEX = "ix_products_created_at_id"

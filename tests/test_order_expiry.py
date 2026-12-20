@@ -42,7 +42,8 @@ from app import cli
 from app.models.order import Order
 from app.services import orders, payments
 
-# The database fixtures live in test_regressions.py; the helpers in the test files of the earlier tasks.
+# The webhook helpers and the webhook_secret fixture live in test_regressions.py;
+# the other helpers in the test files of the earlier tasks.
 from tests.test_cart import make_product
 from tests.test_checkout import buyer
 from tests.test_checkout import provider  # noqa: F401  (autouse fixture: the provider is faked)
@@ -62,12 +63,7 @@ from tests.test_order_cancel import (
     warm_pool,
 )
 from tests.test_regressions import (  # noqa: F401
-    client,
-    engine,
-    live_redis,
-    maker,
     post_webhook,
-    published,
     razorpay_body,
     webhook_secret,
 )

@@ -27,7 +27,6 @@ from tests.test_migration_orders_index import connect, version
 from tests.test_migration_products_indexes import INDEXES, catalog, extensions, indexdef, insert_products
 from tests.test_product_list import make_product
 from tests.test_regressions import PG_HOST, PG_PASSWORD, PG_PORT, PG_USER, REPO_ROOT
-from tests.test_regressions import client, engine, maker  # noqa: F401  (fixtures: the create_all schema)
 
 PREVIOUS = "20261211_0008"
 REVISION = "20261212_0009"

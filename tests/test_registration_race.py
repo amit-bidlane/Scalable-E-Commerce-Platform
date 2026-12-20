@@ -18,7 +18,6 @@ from app.models.user import User, UserRole
 from app.schemas.auth import UserRegistrationRequest
 from app.services import auth as auth_service
 from tests.test_regressions import PASSWORD, register
-from tests.test_regressions import client, engine, maker  # noqa: F401
 
 EMAIL = "race@example.com"
 

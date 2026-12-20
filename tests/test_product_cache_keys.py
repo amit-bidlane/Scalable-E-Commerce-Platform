@@ -9,9 +9,6 @@ from decimal import Decimal
 
 import pytest
 
-# The database and Redis fixtures live in test_regressions.py; importing them here avoids copying them.
-from tests.test_regressions import client, engine, live_redis, maker  # noqa: F401
-
 PRODUCTS = "/api/v1/products"
 
 

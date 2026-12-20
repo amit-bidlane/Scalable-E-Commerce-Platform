@@ -26,8 +26,6 @@ from decimal import Decimal
 
 import pytest
 
-from tests.test_regressions import client, engine, maker  # noqa: F401
-
 LIST = "/api/v1/products"
 SEARCH = "/api/v1/products/search"
 T0 = datetime(2026, 1, 1, tzinfo=UTC)

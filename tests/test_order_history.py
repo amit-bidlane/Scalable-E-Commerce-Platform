@@ -36,7 +36,6 @@ from sqlalchemy import event, select
 
 from app.models.order import OrderState
 from tests.test_cart import new_user
-from tests.test_regressions import client, engine, maker  # noqa: F401
 
 ORDERS = "/api/v1/orders"
 INDEX = "ix_orders_user_created_at"

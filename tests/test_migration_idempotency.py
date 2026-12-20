@@ -22,7 +22,6 @@ from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from tests.test_regressions import PG_HOST, PG_PASSWORD, PG_PORT, PG_USER, REPO_ROOT
-from tests.test_regressions import engine, maker  # noqa: F401  (fixtures: the create_all schema)
 
 PREVIOUS = "20261123_0004"
 REVISION = "20261124_0005"

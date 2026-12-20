@@ -24,7 +24,7 @@ from sqlalchemy import delete, event, select, update
 
 from tests.test_cart import make_product
 from tests.test_order_history import HISTORY_KEYS, T0, add_orders, created_at_of, customer, history
-from tests.test_regressions import bearer, client, engine, maker, register  # noqa: F401
+from tests.test_regressions import bearer, register
 
 ORDERS = "/api/v1/orders"
 NOT_FOUND = {"detail": "Order not found."}

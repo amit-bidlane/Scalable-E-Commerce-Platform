@@ -21,7 +21,6 @@ import pytest
 from sqlalchemy import text
 
 from tests.test_regressions import PG_HOST, PG_PASSWORD, PG_PORT, PG_USER, REPO_ROOT
-from tests.test_regressions import engine, maker  # noqa: F401  (fixtures: the create_all schema)
 
 PREVIOUS = "20261124_0005"
 REVISION = "20261203_0006"

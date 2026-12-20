@@ -2,7 +2,7 @@
 
 The routes, services and database are real, and so is Redis in every test that takes `live_redis` (all but
 the login test). Faked: the payment provider's order creation (the autouse `provider` fixture of
-test_checkout.py) and the RabbitMQ publish (the `published` fixture of test_regressions.py). The autouse
+test_checkout.py) and the RabbitMQ publish (the `published` fixture of conftest.py). The autouse
 fixtures also set the Razorpay webhook secret (`webhook_secret`), turn connect and close of the Redis and
 RabbitMQ clients into no-ops, and make the provider SDK calls raise (conftest.py). Each test is
 one story from the first request to the last, and each can fail for one reason that a unit test of a
@@ -15,8 +15,8 @@ single function would not see:
   - a Stripe webhook needs a valid signature;
   - a product's detail read follows create, update and delete.
 
-Fixtures from tests/test_regressions.py: engine, maker, client, live_redis, published, webhook_secret
-(autouse, so it must be imported), and the helpers register, bearer, make_order, order_status,
+Fixtures from conftest.py: engine, maker, client, live_redis, published. From tests/test_regressions.py:
+webhook_secret (autouse, so it must be imported), and the helpers register, bearer, make_order, order_status,
 razorpay_body, post_webhook. From test_checkout.py: provider (autouse) and checkout. From test_cart.py:
 new_user, add, make_product. The autouse fixtures of conftest.py apply as everywhere; one of them resets
 the rate limiter before each test.
@@ -39,7 +39,7 @@ from app.models.user import User, UserRole
 from tests.test_cart import add, make_product, new_user
 from tests.test_checkout import ORDERS, SHIPPING, checkout, provider  # noqa: F401  (provider: autouse)
 from tests.test_regressions import PASSWORD, bearer, make_order, order_status, post_webhook, razorpay_body, register
-from tests.test_regressions import client, engine, live_redis, maker, published, webhook_secret  # noqa: F401
+from tests.test_regressions import webhook_secret  # noqa: F401
 
 LOGIN = "/api/v1/auth/login"
 ME = "/api/v1/auth/me"

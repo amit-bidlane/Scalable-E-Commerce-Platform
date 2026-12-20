@@ -13,7 +13,6 @@ from sqlalchemy.orm import selectinload
 
 from app.models.category import Category
 from app.models.product import Product
-from tests.test_regressions import client, engine, live_redis, maker  # noqa: F401
 
 PRODUCTS = "/api/v1/products"
 DUPLICATE = {"detail": "Product slug or SKU already exists."}

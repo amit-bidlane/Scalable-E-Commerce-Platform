@@ -22,7 +22,6 @@ import pytest
 from tests.test_order_cancel import BEFORE, RESERVED, make_products, make_reserved_order, order_row, stocks, warm_pool
 from tests.test_order_detail import add_items
 from tests.test_order_history import HISTORY_KEYS, T0, add_orders
-from tests.test_regressions import client, engine, maker  # noqa: F401
 from tests.test_security_access import admin_headers, customer
 
 ORDERS = "/api/v1/orders"

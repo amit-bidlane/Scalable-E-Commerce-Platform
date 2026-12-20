@@ -15,8 +15,8 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import func, select, update
 
-# The database fixtures live in test_regressions.py; importing them here avoids copying them.
-from tests.test_regressions import bearer, client, engine, maker, register  # noqa: F401
+# bearer and register live in test_regressions.py; importing them here avoids copying them.
+from tests.test_regressions import bearer, register
 
 CART = "/api/v1/cart"
 product_numbers = itertools.count(1)

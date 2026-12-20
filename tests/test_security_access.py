@@ -11,8 +11,8 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import select
 
-# The database and Redis fixtures live in test_regressions.py; importing them here avoids copying them.
-from tests.test_regressions import bearer, client, engine, live_redis, maker, register  # noqa: F401
+# bearer and register live in test_regressions.py; importing them here avoids copying them.
+from tests.test_regressions import bearer, register
 
 PRODUCTS = "/api/v1/products"
 ORDERS = "/api/v1/orders"

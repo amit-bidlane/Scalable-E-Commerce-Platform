@@ -84,7 +84,9 @@ os.environ.update(DUMMY_PROVIDER_ENV)
 import pytest  # noqa: E402
 import razorpay  # noqa: E402
 import stripe  # noqa: E402
+from httpx import ASGITransport, AsyncClient  # noqa: E402
 from limits.storage import RedisStorage  # noqa: E402
+from redis.asyncio import Redis  # noqa: E402
 
 from app.core.cache import redis_cache  # noqa: E402
 from app.core.config import settings  # noqa: E402
@@ -92,7 +94,8 @@ from app.core.messaging import rabbitmq_client  # noqa: E402
 from app.core.rate_limiter import limiter  # noqa: E402
 from app.main import app  # noqa: E402
 from app.db.base import Base  # noqa: E402
-from sqlalchemy import DDL, event  # noqa: E402
+from sqlalchemy import DDL, event, text  # noqa: E402
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine  # noqa: E402
 
 check_settings_match(_expected_env, settings)
 
@@ -169,3 +172,70 @@ def as_admin():
         return User(id=1, email="admin@example.com", hashed_password="x", role=UserRole.ADMIN)
 
     app.dependency_overrides[get_current_user] = admin
+
+
+@pytest.fixture
+async def engine():
+    import app.models  # noqa: F401  (registers all tables on Base.metadata)
+    from app.db.base import Base
+
+    eng = create_async_engine(
+        f"postgresql+asyncpg://{_expected_env['POSTGRES_USER']}:{_expected_env['POSTGRES_PASSWORD']}"
+        f"@{_expected_env['POSTGRES_SERVER']}:{_expected_env['POSTGRES_PORT']}/{_expected_env['POSTGRES_DB']}"
+    )
+    async with eng.begin() as conn:
+        await conn.execute(text("DROP SCHEMA public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
+        await conn.run_sync(Base.metadata.create_all)
+    yield eng
+    await eng.dispose()
+
+
+@pytest.fixture
+def maker(engine):
+    return async_sessionmaker(engine, expire_on_commit=False)
+
+
+@pytest.fixture
+async def client(engine, maker):
+    from app.db.session import get_db_session
+    from app.main import app
+
+    async def override():
+        async with maker() as session:
+            yield session
+
+    app.dependency_overrides[get_db_session] = override
+    transport = ASGITransport(app=app, raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="http://testserver") as c:
+        yield c
+    app.dependency_overrides.pop(get_db_session, None)
+
+
+@pytest.fixture
+async def live_redis():
+    """Connect the app's cache object to a real Redis (the default test setup stubs it)."""
+    from app.core.cache import redis_cache
+
+    redis = Redis.from_url(_expected_env["REDIS_URL"], encoding="utf-8", decode_responses=True)
+    await redis.flushdb()
+    previous = redis_cache._client
+    redis_cache._client = redis
+    yield redis
+    redis_cache._client = previous
+    await redis.flushdb()
+    await redis.aclose()
+
+
+@pytest.fixture
+def published(monkeypatch):
+    """Collect the messages the app would publish to RabbitMQ."""
+    from app.core.messaging import rabbitmq_client
+
+    messages = []
+
+    async def fake_publish(message):
+        messages.append(message)
+
+    monkeypatch.setattr(rabbitmq_client, "publish", fake_publish)
+    return messages

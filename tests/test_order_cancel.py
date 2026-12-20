@@ -25,15 +25,11 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-# The database fixtures and webhook helpers live in test_regressions.py; importing them avoids copying them.
+# The webhook helpers and the webhook_secret fixture live in test_regressions.py;
+# importing them here avoids copying them.
 from tests.test_regressions import (  # noqa: F401
-    client,
-    engine,
-    live_redis,
-    maker,
     order_status,
     post_webhook,
-    published,
     razorpay_body,
     webhook_secret,
 )
