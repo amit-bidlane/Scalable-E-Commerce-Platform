@@ -5,6 +5,7 @@ from uuid import uuid4
 from fastapi import HTTPException, status
 from redis.exceptions import RedisError
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.cache import redis_cache
@@ -32,7 +33,14 @@ async def register_user(payload: UserRegistrationRequest, session: AsyncSession)
         role=UserRole.CUSTOMER,
     )
     session.add(user)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        # Another request registered this email between the lookup above and this insert.
+        await session.rollback()
+        if "ix_users_email" not in str(exc.orig):
+            raise
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered.") from exc
     await session.refresh(user)
     return user
 
