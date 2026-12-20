@@ -18,6 +18,7 @@ openapi_tags = [
     {"name": "auth", "description": "Authentication, token lifecycle, and OAuth scaffolding endpoints."},
     {"name": "products", "description": "Catalog browsing, search, and admin product management endpoints."},
     {"name": "cart", "description": "The authenticated user's cart: add, change and remove lines, with current prices and totals."},
+    {"name": "orders", "description": "Order history, order detail, checkout, and admin order status endpoints."},
     {"name": "payments", "description": "Checkout, provider order creation, and payment webhook processing endpoints."},
 ]
 

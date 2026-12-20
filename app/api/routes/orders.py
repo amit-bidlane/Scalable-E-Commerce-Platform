@@ -18,7 +18,7 @@ from app.schemas.order import (
 from app.services import orders as order_service
 from app.services.payments import create_payment_order, process_payment_webhook
 
-router = APIRouter(tags=["payments"])
+router = APIRouter()
 
 
 @router.get(
@@ -100,6 +100,7 @@ async def update_order_status(
     "/orders",
     response_model=PaymentOrderCreateResponse,
     status_code=status.HTTP_201_CREATED,
+    tags=["payments", "orders"],
     summary="Create Checkout Order",
     description=(
         "Creates a local order from the authenticated user's cart and provisions the provider-side payment order or "
@@ -131,6 +132,7 @@ async def create_order(
 @router.post(
     "/payments/webhooks/{provider}",
     response_model=PaymentWebhookResponse,
+    tags=["payments"],
     summary="Receive Payment Webhook",
     description="Verifies the provider signature, applies idempotency protection, and marks the order as PAID exactly once.",
     response_description="Acknowledgement describing whether the webhook was processed or ignored.",
