@@ -2,7 +2,7 @@
 name = "scalable-ecommerce-platform"
 version = "0.1.0"
 description = "FastAPI e-commerce backend, work in progress."
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.116.0,<0.130.0",
     "uvicorn[standard]>=0.35.0,<1.0.0",
