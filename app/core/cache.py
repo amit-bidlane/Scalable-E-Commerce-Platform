@@ -1,6 +1,7 @@
 import json
 import logging
 from collections.abc import Iterable
+from decimal import Decimal
 from typing import Any
 
 from redis.asyncio import Redis
@@ -75,16 +76,18 @@ def get_product_list_cache_key(
     *,
     search: str | None = None,
     category_id: int | None = None,
-    min_price: float | None = None,
-    max_price: float | None = None,
+    min_price: Decimal | None = None,
+    max_price: Decimal | None = None,
+    limit: int = 20,
 ) -> str:
     return ":".join(
         [
             PRODUCT_LIST_CACHE_KEY,
             search or "",
             str(category_id or ""),
-            str(min_price or ""),
-            str(max_price or ""),
+            "" if min_price is None else str(min_price),
+            "" if max_price is None else str(max_price),
+            str(limit),
         ]
     )
 

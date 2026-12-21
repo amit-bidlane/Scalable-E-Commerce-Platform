@@ -70,6 +70,9 @@ jobs:
       - name: Install dependencies from the lockfile
         run: uv sync --frozen --extra dev --python "$PYTHON_VERSION"
 
+      - name: Lint with ruff
+        run: uv run --no-sync ruff check app tests alembic
+
       - name: Apply migrations to the empty test database
         run: uv run --no-sync alembic upgrade head
 

@@ -9,6 +9,7 @@ __pycache__/
 *.egg-info/
 .pytest_cache/
 .coverage
+.coverage.*
 htmlcov/
 nginx/certs/*
 !nginx/certs/README.md

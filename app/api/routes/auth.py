@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends, Request, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.rate_limiter import limiter, public_rate_limit
+from app.core.rate_limiter import auth_rate_limit, limiter, public_rate_limit, refresh_rate_limit
 from app.db.session import get_db_session
 from app.dependencies import get_current_user
 from app.models.user import User
@@ -33,7 +33,7 @@ router = APIRouter(prefix="/auth", tags=["auth"])
     description="Creates a new user account and immediately issues access and refresh tokens for authenticated sessions.",
     response_description="JWT access and refresh token pair for the newly registered user.",
 )
-@limiter.limit(public_rate_limit)
+@limiter.limit(auth_rate_limit)
 async def register(
     request: Request,
     payload: UserRegistrationRequest,
@@ -50,7 +50,7 @@ async def register(
     description="Authenticates a user via OAuth2 password flow and returns a fresh JWT token pair.",
     response_description="JWT access and refresh token pair for the authenticated user.",
 )
-@limiter.limit(public_rate_limit)
+@limiter.limit(auth_rate_limit)
 async def login(
     request: Request,
     form_data: OAuth2PasswordRequestForm = Depends(),
@@ -67,7 +67,7 @@ async def login(
     description="Validates a refresh token and rotates both the access and refresh tokens.",
     response_description="New JWT token pair after successful refresh validation.",
 )
-@limiter.limit(public_rate_limit)
+@limiter.limit(refresh_rate_limit)
 async def refresh_token(request: Request, payload: RefreshTokenRequest) -> TokenPair:
     return await refresh_access_token(payload.refresh_token)
 

@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 class ProductBase(BaseModel):
@@ -24,6 +24,14 @@ class ProductUpdate(BaseModel):
     price: Decimal | None = Field(default=None, gt=0)
     inventory_count: int | None = Field(default=None, ge=0)
     category_ids: list[int] | None = None
+
+    @field_validator("name", "slug", "sku", "price", "inventory_count")
+    @classmethod
+    def reject_null(cls, value):
+        # These columns are NOT NULL. A field that is left out is not validated, so omitting it still works.
+        if value is None:
+            raise ValueError("This field cannot be null. Leave it out to keep the current value.")
+        return value
 
 
 class ProductRead(ProductBase):

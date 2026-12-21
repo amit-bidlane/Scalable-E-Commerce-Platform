@@ -9,6 +9,7 @@ from app.core.config import settings
 from app.core.logging import configure_logging
 from app.core.messaging import rabbitmq_client
 from app.core.rate_limiter import setup_rate_limiter
+from app.core.request_log import RequestLogMiddleware
 
 logger = configure_logging("app.api")
 
@@ -16,6 +17,8 @@ openapi_tags = [
     {"name": "health", "description": "Operational health and readiness probes."},
     {"name": "auth", "description": "Authentication, token lifecycle, and OAuth scaffolding endpoints."},
     {"name": "products", "description": "Catalog browsing, search, and admin product management endpoints."},
+    {"name": "cart", "description": "The authenticated user's cart: add, change and remove lines, with current prices and totals."},
+    {"name": "orders", "description": "Order history, order detail, checkout, and admin order status endpoints."},
     {"name": "payments", "description": "Checkout, provider order creation, and payment webhook processing endpoints."},
 ]
 
@@ -48,6 +51,9 @@ app.include_router(api_router, prefix=settings.api_v1_str)
 
 if settings.enable_metrics:
     Instrumentator().instrument(app).expose(app, include_in_schema=False, should_gzip=True)
+
+# Added last, so it is the outermost of the app's middleware and sees every response.
+app.add_middleware(RequestLogMiddleware)
 
 
 @app.get(

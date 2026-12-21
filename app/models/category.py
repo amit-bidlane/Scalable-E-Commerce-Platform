@@ -1,6 +1,6 @@
 from typing import TYPE_CHECKING
 
-from sqlalchemy import ForeignKey, String, UniqueConstraint
+from sqlalchemy import ForeignKey, Index, String, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.base import Base
@@ -12,7 +12,11 @@ if TYPE_CHECKING:
 
 class ProductCategoryLink(Base):
     __tablename__ = "product_categories"
-    __table_args__ = (UniqueConstraint("product_id", "category_id", name="uq_product_category"),)
+    __table_args__ = (
+        UniqueConstraint("product_id", "category_id", name="uq_product_category"),
+        # The category filter on the product list: the primary key starts with product_id.
+        Index("ix_product_categories_category_product", "category_id", "product_id"),
+    )
 
     product_id: Mapped[int] = mapped_column(ForeignKey("products.id", ondelete="CASCADE"), primary_key=True)
     category_id: Mapped[int] = mapped_column(ForeignKey("categories.id", ondelete="CASCADE"), primary_key=True)

@@ -26,76 +26,23 @@ from decimal import Decimal
 from pathlib import Path
 
 import pytest
-from httpx import ASGITransport, AsyncClient
-from redis.asyncio import Redis
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import select
+
+from tests.conftest import WEBHOOK_SECRET
+
+pytestmark = pytest.mark.usefixtures("webhook_secret")
 
 PG_HOST = os.getenv("TEST_PG_HOST", "localhost")
 PG_PORT = os.getenv("TEST_PG_PORT", "5432")
 PG_USER = os.getenv("TEST_PG_USER", "postgres")
 PG_PASSWORD = os.getenv("TEST_PG_PASSWORD", "postgres")
-PG_DB = os.getenv("TEST_PG_DB", "ecommerce_test")
 REDIS_URL = os.getenv("TEST_REDIS_URL", "redis://localhost:6379/5")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PASSWORD = "Str0ngPassw0rd!"
-WEBHOOK_SECRET = "whsec_regression_test"
 
 
 # ------------------------------------------------------------------------ fixtures
-
-
-@pytest.fixture
-async def engine():
-    import app.models  # noqa: F401  (registers all tables on Base.metadata)
-    from app.db.base import Base
-
-    eng = create_async_engine(
-        f"postgresql+asyncpg://{PG_USER}:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{PG_DB}"
-    )
-    async with eng.begin() as conn:
-        await conn.execute(text("DROP SCHEMA public CASCADE"))
-        await conn.execute(text("CREATE SCHEMA public"))
-        await conn.run_sync(Base.metadata.create_all)
-    yield eng
-    await eng.dispose()
-
-
-@pytest.fixture
-def maker(engine):
-    return async_sessionmaker(engine, expire_on_commit=False)
-
-
-@pytest.fixture
-async def client(engine, maker):
-    from app.db.session import get_db_session
-    from app.main import app
-
-    async def override():
-        async with maker() as session:
-            yield session
-
-    app.dependency_overrides[get_db_session] = override
-    transport = ASGITransport(app=app, raise_app_exceptions=False)
-    async with AsyncClient(transport=transport, base_url="http://testserver") as c:
-        yield c
-    app.dependency_overrides.pop(get_db_session, None)
-
-
-@pytest.fixture
-async def live_redis():
-    """Connect the app's cache object to a real Redis (the default test setup stubs it)."""
-    from app.core.cache import redis_cache
-
-    redis = Redis.from_url(REDIS_URL, encoding="utf-8", decode_responses=True)
-    await redis.flushdb()
-    previous = redis_cache._client
-    redis_cache._client = redis
-    yield redis
-    redis_cache._client = previous
-    await redis.flushdb()
-    await redis.aclose()
 
 
 @pytest.fixture
@@ -104,13 +51,6 @@ def no_redis(monkeypatch):
     from app.core.cache import redis_cache
 
     monkeypatch.setattr(redis_cache, "_client", None)
-
-
-@pytest.fixture(autouse=True)
-def webhook_secret(monkeypatch):
-    from app.core.config import settings
-
-    monkeypatch.setattr(settings, "razorpay_webhook_secret", WEBHOOK_SECRET)
 
 
 # -------------------------------------------------------------------------- helpers
@@ -268,20 +208,6 @@ async def test_webhook_with_matching_amount_marks_order_paid(client, maker, live
 
     assert response.status_code == 200, response.text
     assert await order_status(maker, order_id) == "PAID"
-
-
-@pytest.fixture
-def published(monkeypatch):
-    """Collect the messages the app would publish to RabbitMQ."""
-    from app.core.messaging import rabbitmq_client
-
-    messages = []
-
-    async def fake_publish(message):
-        messages.append(message)
-
-    monkeypatch.setattr(rabbitmq_client, "publish", fake_publish)
-    return messages
 
 
 @pytest.mark.asyncio

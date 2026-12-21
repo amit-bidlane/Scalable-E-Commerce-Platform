@@ -1,6 +1,6 @@
 from urllib.parse import unquote, urlsplit
 
-from pydantic import computed_field, model_validator
+from pydantic import Field, computed_field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     access_token_expire_minutes: int = 15
     refresh_token_expire_days: int = 7
     rate_limit_per_minute: int = 100
+    auth_rate_limit_per_minute: int = Field(default=10, ge=1)  # login and register, per client IP
     google_client_id: str | None = None
     google_client_secret: str | None = None
     google_redirect_uri: str = "http://localhost:8000/api/v1/auth/google/callback"

@@ -2,7 +2,7 @@
 name = "scalable-ecommerce-platform"
 version = "0.1.0"
 description = "FastAPI e-commerce backend, work in progress."
-requires-python = ">=3.11"
+requires-python = ">=3.13"
 dependencies = [
     "fastapi>=0.116.0,<0.130.0",
     "uvicorn[standard]>=0.35.0,<1.0.0",
@@ -32,6 +32,7 @@ dev = [
     "pytest>=8.3.0,<9.0.0",
     "pytest-asyncio>=0.24.0,<1.0.0",
     "pytest-cov>=6.1.1,<7.0.0",
+    "ruff==0.16.2",
 ]
 
 [build-system]
@@ -44,4 +45,10 @@ include = ["app*"]
 [tool.pytest.ini_options]
 pythonpath = ["."]
 asyncio_mode = "auto"
-addopts = "--cov=app --cov-report=term-missing --cov-fail-under=71"
+addopts = "--cov=app --cov-report=term-missing --cov-fail-under=89"
+
+[tool.coverage.run]
+concurrency = ["thread", "greenlet"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F"]
