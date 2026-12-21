@@ -33,12 +33,14 @@ from sqlalchemy.exc import DBAPIError
 
 from app.core.config import settings
 from app.models.order import IdempotencyKey, Order
+from tests.conftest import FakeProvider
 
 # The helpers live in the test files of the earlier tasks.
 from tests.test_cart import add, get_cart, make_product, money, remove, set_price
-from tests.test_checkout import ORDERS, RESPONSE_KEYS, SHIPPING, FakeProvider, buyer, checkout, order_count, set_stock
-from tests.test_checkout import provider  # noqa: F401  (autouse fixture: the provider is faked)
+from tests.test_checkout import ORDERS, RESPONSE_KEYS, SHIPPING, buyer, checkout, order_count, set_stock
 from tests.test_order_cancel import cancel, stocks, warm_pool
+
+pytestmark = pytest.mark.usefixtures("provider")
 
 KEY = "key-0000001"
 # sha256 of {"provider":"razorpay","shipping_address":"12 Test Street"} (sorted keys, no spaces). A literal on

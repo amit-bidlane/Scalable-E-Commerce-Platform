@@ -1,7 +1,7 @@
 """Expiry of abandoned PENDING orders, and the cleanup of old Idempotency-Key rows (Task 5).
 
 Against a real PostgreSQL and Redis, with the same TEST_* settings and fixtures as test_regressions.py.
-The payment provider is faked (tests.test_checkout.provider); no provider SDK is called.
+The payment provider is faked (the provider fixture of conftest.py); no provider SDK is called.
 
 Contract under test (app/services/orders.py and app/cli.py):
   expire_pending_orders(maker, minutes) -> (expired, skipped, failed)
@@ -42,11 +42,9 @@ from app import cli
 from app.models.order import Order
 from app.services import orders, payments
 
-# The webhook helpers and the webhook_secret fixture live in test_regressions.py;
-# the other helpers in the test files of the earlier tasks.
+# The webhook helpers live in test_regressions.py; the other helpers in the test files of the earlier tasks.
 from tests.test_cart import make_product
 from tests.test_checkout import buyer
-from tests.test_checkout import provider  # noqa: F401  (autouse fixture: the provider is faked)
 from tests.test_checkout_idempotency import KEY, keyed, replayed
 from tests.test_order_cancel import (
     BEFORE,
@@ -62,11 +60,12 @@ from tests.test_order_cancel import (
     stocks,
     warm_pool,
 )
-from tests.test_regressions import (  # noqa: F401
+from tests.test_regressions import (
     post_webhook,
     razorpay_body,
-    webhook_secret,
 )
+
+pytestmark = pytest.mark.usefixtures("provider", "webhook_secret")
 
 NO_LONGER_STORED = "Idempotency-Key is no longer stored. Please retry."
 INDEX = "ix_orders_pending_created_at"

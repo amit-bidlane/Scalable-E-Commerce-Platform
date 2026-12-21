@@ -28,6 +28,10 @@ from pathlib import Path
 import pytest
 from sqlalchemy import select
 
+from tests.conftest import WEBHOOK_SECRET
+
+pytestmark = pytest.mark.usefixtures("webhook_secret")
+
 PG_HOST = os.getenv("TEST_PG_HOST", "localhost")
 PG_PORT = os.getenv("TEST_PG_PORT", "5432")
 PG_USER = os.getenv("TEST_PG_USER", "postgres")
@@ -36,7 +40,6 @@ REDIS_URL = os.getenv("TEST_REDIS_URL", "redis://localhost:6379/5")
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 PASSWORD = "Str0ngPassw0rd!"
-WEBHOOK_SECRET = "whsec_regression_test"
 
 
 # ------------------------------------------------------------------------ fixtures
@@ -48,13 +51,6 @@ def no_redis(monkeypatch):
     from app.core.cache import redis_cache
 
     monkeypatch.setattr(redis_cache, "_client", None)
-
-
-@pytest.fixture(autouse=True)
-def webhook_secret(monkeypatch):
-    from app.core.config import settings
-
-    monkeypatch.setattr(settings, "razorpay_webhook_secret", WEBHOOK_SECRET)
 
 
 # -------------------------------------------------------------------------- helpers

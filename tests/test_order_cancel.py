@@ -25,14 +25,13 @@ import pytest
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
-# The webhook helpers and the webhook_secret fixture live in test_regressions.py;
-# importing them here avoids copying them.
-from tests.test_regressions import (  # noqa: F401
-    order_status,
+# The webhook helpers live in test_regressions.py; importing them here avoids copying them.
+from tests.test_regressions import (
     post_webhook,
     razorpay_body,
-    webhook_secret,
 )
+
+pytestmark = pytest.mark.usefixtures("webhook_secret")
 
 LINES = [(10, 3), (5, 2)]  # (stock before checkout, quantity ordered): 5 units of INR 100.00 = INR 500.00
 BEFORE = [10, 5]

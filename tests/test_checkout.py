@@ -42,6 +42,8 @@ from app.models.order import Order, OrderItem
 from tests.test_cart import add, get_cart, make_product, money, new_user, set_price
 from tests.test_order_cancel import cancel, stocks, warm_pool  # noqa: F401
 
+pytestmark = pytest.mark.usefixtures("provider")
+
 ORDERS = "/api/v1/orders"
 SHIPPING = "12 Test Street"
 ORDER_KEYS = {
@@ -68,33 +70,6 @@ buyers = itertools.count(1)
 
 
 # -------------------------------------------------------------------------- helpers
-
-
-class FakeProvider:
-    """Stands in for payments._create_provider_order. Records what it was asked to charge."""
-
-    def __init__(self) -> None:
-        self.calls: list[dict] = []
-        self.error: Exception | None = None
-
-    def __call__(self, *, provider: str, order) -> dict:
-        if self.error is not None:
-            raise self.error
-        self.calls.append({"provider": provider, "order_id": order.id, "amount": order.total_amount})
-        response = {"provider_order_id": f"order_fake_{order.id}"}
-        if provider == "razorpay":
-            # Like the real _create_razorpay_order, so a replay (built from the stored order) matches this.
-            response["razorpay_key_id"] = settings.razorpay_key_id
-        return response
-
-
-@pytest.fixture(autouse=True)
-def provider(monkeypatch) -> FakeProvider:
-    from app.services import payments
-
-    fake = FakeProvider()
-    monkeypatch.setattr(payments, "_create_provider_order", fake)
-    return fake
 
 
 async def buyer(client, lines: list[tuple[int, int]]) -> dict:
