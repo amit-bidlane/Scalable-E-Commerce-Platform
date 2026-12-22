@@ -14,7 +14,7 @@ def test_register_route_returns_token_pair(monkeypatch) -> None:
             role=UserRole.CUSTOMER,
         )
 
-    def fake_issue_token_pair(user):
+    async def fake_issue_token_pair(user, session):
         return {
             "access_token": f"access-{user.id}",
             "refresh_token": f"refresh-{user.id}",
@@ -49,7 +49,7 @@ def test_login_route_returns_token_pair(monkeypatch) -> None:
             role=UserRole.ADMIN,
         )
 
-    def fake_issue_token_pair(user):
+    async def fake_issue_token_pair(user, session):
         return {
             "access_token": f"access-{user.role.value}",
             "refresh_token": "refresh-token",

@@ -105,7 +105,15 @@ def stub_login(monkeypatch) -> None:
     async def authenticate_user(email, password, session):
         return User(id=1, email="a@example.com", hashed_password="unused", role=UserRole.CUSTOMER)
 
+    async def issue_token_pair(user, session):
+        return {
+            "access_token": "stub-access-token-9f3a",
+            "refresh_token": "stub-refresh-token-9f3a",
+            "token_type": "bearer",
+        }
+
     monkeypatch.setattr("app.api.routes.auth.authenticate_user", authenticate_user)
+    monkeypatch.setattr("app.api.routes.auth.issue_token_pair", issue_token_pair)
 
 
 def client_for(ip: str = IP, raise_errors: bool = False) -> AsyncClient:

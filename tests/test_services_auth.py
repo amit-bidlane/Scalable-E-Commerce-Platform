@@ -19,6 +19,7 @@ class FakeSession:
     def __init__(self, existing_user=None):
         self.existing_user = existing_user
         self.added = None
+        self.flushed = False
         self.committed = False
         self.refreshed = False
 
@@ -29,6 +30,9 @@ class FakeSession:
         self.added = obj
         if getattr(obj, "id", None) is None:
             obj.id = 101
+
+    async def flush(self):
+        self.flushed = True
 
     async def commit(self):
         self.committed = True
@@ -62,7 +66,8 @@ async def test_register_user_creates_customer_by_default(monkeypatch) -> None:
     assert user.email == "customer@example.com"
     assert user.role == UserRole.CUSTOMER
     assert user.hashed_password == "hashed::Password123"
-    assert session.committed is True
+    assert session.flushed is True
+    assert session.committed is False
 
 
 @pytest.mark.asyncio

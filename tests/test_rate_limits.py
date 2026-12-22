@@ -74,12 +74,16 @@ def stub_services(monkeypatch):
     async def refresh_access_token(refresh_token):
         return {"access_token": "access", "refresh_token": "refresh", "token_type": "bearer"}
 
+    async def issue_token_pair(user, session):
+        return {"access_token": "access", "refresh_token": "refresh", "token_type": "bearer"}
+
     async def search_products(**kwargs):
         return []
 
     monkeypatch.setattr("app.api.routes.auth.authenticate_user", authenticate_user)
     monkeypatch.setattr("app.api.routes.auth.register_user", register_user)
     monkeypatch.setattr("app.api.routes.auth.refresh_access_token", refresh_access_token)
+    monkeypatch.setattr("app.api.routes.auth.issue_token_pair", issue_token_pair)
     monkeypatch.setattr("app.api.routes.auth.build_google_authorization_url", lambda: ("https://example.com", "state"))
     monkeypatch.setattr("app.api.routes.auth.exchange_google_code", lambda code, state: {"message": "ok"})
     monkeypatch.setattr("app.api.routes.products._search_products", search_products)

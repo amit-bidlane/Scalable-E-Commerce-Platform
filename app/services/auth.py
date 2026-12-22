@@ -17,11 +17,16 @@ from app.core.security import (
     get_password_hash,
     verify_password,
 )
+from app.models.refresh_token import RefreshToken
 from app.models.user import User, UserRole
 from app.schemas.auth import TokenPair, UserRegistrationRequest
 
 
 async def register_user(payload: UserRegistrationRequest, session: AsyncSession) -> User:
+    """Create a customer and flush it, so it has an id and the unique email index has been checked.
+
+    This does not commit. issue_token_pair commits the new user together with its first refresh token, so a
+    registration stores both or neither."""
     existing = await session.execute(select(User).where(User.email == payload.email))
     if existing.scalar_one_or_none() is not None:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered.")
@@ -34,14 +39,13 @@ async def register_user(payload: UserRegistrationRequest, session: AsyncSession)
     )
     session.add(user)
     try:
-        await session.commit()
+        await session.flush()
     except IntegrityError as exc:
         # Another request registered this email between the lookup above and this insert.
         await session.rollback()
         if "ix_users_email" not in str(exc.orig):
             raise
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Email is already registered.") from exc
-    await session.refresh(user)
     return user
 
 
@@ -59,10 +63,18 @@ async def authenticate_user(email: str, password: str, session: AsyncSession) ->
     return user
 
 
-def issue_token_pair(user: User) -> TokenPair:
+async def issue_token_pair(user: User, session: AsyncSession) -> TokenPair:
+    """Issue an access token and a refresh token, store a refresh_tokens row for the refresh token, and commit.
+
+    The commit ends the whole transaction of the session. After register_user it also commits the new user."""
     subject = str(user.id)
     access_token = create_access_token(subject=subject, extra_claims={"role": user.role.value})
     refresh_token = create_refresh_token(subject=subject)
+    claims = decode_token(refresh_token, settings.jwt_refresh_secret_key)
+    session.add(
+        RefreshToken(user_id=user.id, jti=claims["jti"], expires_at=datetime.fromtimestamp(claims["exp"], UTC))
+    )
+    await session.commit()
     return TokenPair(access_token=access_token, refresh_token=refresh_token)
 
 

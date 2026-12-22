@@ -40,7 +40,7 @@ async def register(
     session: AsyncSession = Depends(get_db_session),
 ) -> TokenPair:
     user = await register_user(payload, session)
-    return issue_token_pair(user)
+    return await issue_token_pair(user, session)
 
 
 @router.post(
@@ -57,7 +57,7 @@ async def login(
     session: AsyncSession = Depends(get_db_session),
 ) -> TokenPair:
     user = await authenticate_user(form_data.username, form_data.password, session)
-    return issue_token_pair(user)
+    return await issue_token_pair(user, session)
 
 
 @router.post(
