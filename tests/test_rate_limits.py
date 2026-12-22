@@ -71,7 +71,7 @@ def stub_services(monkeypatch):
     async def register_user(payload, session):
         return user
 
-    async def refresh_access_token(refresh_token):
+    async def refresh_access_token(refresh_token, session):
         return {"access_token": "access", "refresh_token": "refresh", "token_type": "bearer"}
 
     async def issue_token_pair(user, session):

@@ -3,12 +3,10 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import HTTPException, status
-from redis.exceptions import RedisError
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.cache import redis_cache
 from app.core.config import settings
 from app.core.security import (
     create_access_token,
@@ -78,7 +76,12 @@ async def issue_token_pair(user: User, session: AsyncSession) -> TokenPair:
     return TokenPair(access_token=access_token, refresh_token=refresh_token)
 
 
-async def refresh_access_token(refresh_token: str) -> TokenPair:
+async def refresh_access_token(refresh_token: str, session: AsyncSession) -> TokenPair:
+    """Exchange a refresh token for a new token pair. A refresh token works once.
+
+    One UPDATE revokes the token's row, and it matches only a row that is not revoked, not expired and owned
+    by the user in the token, so of two requests with the same token only one gets a row. The new pair is
+    stored and committed in the same transaction, so a failure while issuing leaves the old token usable."""
     try:
         payload = decode_token(refresh_token, settings.jwt_refresh_secret_key)
     except ValueError as exc:
@@ -90,26 +93,37 @@ async def refresh_access_token(refresh_token: str) -> TokenPair:
     subject = payload.get("sub")
     if subject is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token subject is missing.")
+    try:
+        user_id = int(subject)
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.") from exc
 
     jti = payload.get("jti")
     if jti is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
 
-    # Claim the jti: only the first caller to set the key may refresh. The key expires with the token.
-    ttl_seconds = max(int(payload["exp"] - datetime.now(UTC).timestamp()), 1)
-    try:
-        first_use = await redis_cache.set_if_absent(f"auth:refresh_used:{jti}", "1", ttl_seconds=ttl_seconds)
-    except RedisError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Cannot refresh right now. Please retry.",
-        ) from exc
-    if not first_use:
-        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token was already used.")
+    revoked = await session.execute(
+        update(RefreshToken)
+        .where(
+            RefreshToken.jti == jti,
+            RefreshToken.user_id == user_id,
+            RefreshToken.revoked_at.is_(None),
+            RefreshToken.expires_at > func.now(),
+        )
+        .values(revoked_at=func.now())
+        .returning(RefreshToken.id)
+    )
+    if revoked.scalar_one_or_none() is None:
+        # Only the message depends on this lookup: a token that was used before says so, any other is just invalid.
+        revoked_at = await session.scalar(select(RefreshToken.revoked_at).where(RefreshToken.jti == jti))
+        if revoked_at is not None:
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Refresh token was already used.")
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
 
-    access_token = create_access_token(subject=subject)
-    new_refresh_token = create_refresh_token(subject=subject)
-    return TokenPair(access_token=access_token, refresh_token=new_refresh_token)
+    user = await session.get(User, user_id)
+    if user is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+    return await issue_token_pair(user, session)
 
 
 def build_google_authorization_url() -> tuple[str, str]:

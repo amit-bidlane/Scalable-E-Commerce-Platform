@@ -1,6 +1,5 @@
 import pytest
 from fastapi import HTTPException
-from redis.exceptions import RedisError
 
 from app.models.user import User, UserRole
 from app.schemas.auth import UserRegistrationRequest
@@ -41,16 +40,11 @@ class FakeSession:
         self.refreshed = True
 
 
-class FakeRedisCache:
-    def __init__(self, error=None):
-        self.error = error
-        self.calls = []
+class UnusedSession:
+    """A session that fails on any use, so a test can show that a code path never reaches the database."""
 
-    async def set_if_absent(self, key, value, ttl_seconds=None):
-        self.calls.append(key)
-        if self.error is not None:
-            raise self.error
-        return True
+    def __getattr__(self, name):
+        raise AssertionError(f"the session was used: {name}")
 
 
 @pytest.mark.asyncio
@@ -102,34 +96,17 @@ async def test_refresh_access_token_rejects_invalid_token(monkeypatch) -> None:
     monkeypatch.setattr(auth_service, "decode_token", fake_decode_token)
 
     with pytest.raises(HTTPException) as exc:
-        await auth_service.refresh_access_token("bad-token")
+        await auth_service.refresh_access_token("bad-token", UnusedSession())
 
     assert exc.value.status_code == 401
 
 
 @pytest.mark.asyncio
 async def test_refresh_access_token_rejects_token_without_jti(monkeypatch) -> None:
-    cache = FakeRedisCache()
     monkeypatch.setattr(auth_service, "decode_token", lambda token, secret_key: {"type": "refresh", "sub": "1", "exp": 4102444800})
-    monkeypatch.setattr(auth_service, "redis_cache", cache)
 
     with pytest.raises(HTTPException) as exc:
-        await auth_service.refresh_access_token("token-without-jti")
+        await auth_service.refresh_access_token("token-without-jti", UnusedSession())
 
     assert exc.value.status_code == 401
     assert exc.value.detail == "Invalid refresh token."
-    assert cache.calls == []
-
-
-@pytest.mark.asyncio
-async def test_refresh_access_token_returns_503_when_redis_is_down(monkeypatch) -> None:
-    cache = FakeRedisCache(error=RedisError("down"))
-    monkeypatch.setattr(auth_service, "decode_token", lambda token, secret_key: {"type": "refresh", "sub": "1", "jti": "abc", "exp": 4102444800})
-    monkeypatch.setattr(auth_service, "redis_cache", cache)
-
-    with pytest.raises(HTTPException) as exc:
-        await auth_service.refresh_access_token("any-token")
-
-    assert exc.value.status_code == 503
-    assert exc.value.detail == "Cannot refresh right now. Please retry."
-    assert cache.calls == ["auth:refresh_used:abc"]

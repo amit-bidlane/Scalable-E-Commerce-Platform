@@ -68,8 +68,12 @@ async def login(
     response_description="New JWT token pair after successful refresh validation.",
 )
 @limiter.limit(refresh_rate_limit)
-async def refresh_token(request: Request, payload: RefreshTokenRequest) -> TokenPair:
-    return await refresh_access_token(payload.refresh_token)
+async def refresh_token(
+    request: Request,
+    payload: RefreshTokenRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> TokenPair:
+    return await refresh_access_token(payload.refresh_token, session)
 
 
 @router.get(
