@@ -1,6 +1,6 @@
 """Rate limiter: counters in Redis, an in-memory fallback, and no limiter work on undecorated routes.
 
-Login and register allow 10 a minute (AUTH_RATE_LIMIT_PER_MINUTE), refresh 30, the Google routes and the
+Login and register allow 10 a minute (AUTH_RATE_LIMIT_PER_MINUTE), refresh and logout 30, the Google routes and the
 product search use settings.rate_limit_per_minute. The routes' services are stubbed, so no Postgres is used. Redis is
 the throwaway one from TEST_REDIS_URL; the autouse fixture in conftest.py clears its limiter keys and the fallback state
 before every test.
@@ -37,6 +37,7 @@ OTHER_IP = "203.0.113.20"
 LOGIN = "/api/v1/auth/login"
 REGISTER = "/api/v1/auth/register"
 REFRESH = "/api/v1/auth/refresh"
+LOGOUT = "/api/v1/auth/logout"
 GOOGLE_LOGIN = "/api/v1/auth/google/login"
 GOOGLE_CALLBACK = "/api/v1/auth/google/callback"
 SEARCH = "/api/v1/products/search"
@@ -74,6 +75,9 @@ def stub_services(monkeypatch):
     async def refresh_access_token(refresh_token, session):
         return {"access_token": "access", "refresh_token": "refresh", "token_type": "bearer"}
 
+    async def revoke_refresh_token(refresh_token, session):
+        return None
+
     async def issue_token_pair(user, session):
         return {"access_token": "access", "refresh_token": "refresh", "token_type": "bearer"}
 
@@ -83,6 +87,7 @@ def stub_services(monkeypatch):
     monkeypatch.setattr("app.api.routes.auth.authenticate_user", authenticate_user)
     monkeypatch.setattr("app.api.routes.auth.register_user", register_user)
     monkeypatch.setattr("app.api.routes.auth.refresh_access_token", refresh_access_token)
+    monkeypatch.setattr("app.api.routes.auth.revoke_refresh_token", revoke_refresh_token)
     monkeypatch.setattr("app.api.routes.auth.issue_token_pair", issue_token_pair)
     monkeypatch.setattr("app.api.routes.auth.build_google_authorization_url", lambda: ("https://example.com", "state"))
     monkeypatch.setattr("app.api.routes.auth.exchange_google_code", lambda code, state: {"message": "ok"})
@@ -124,6 +129,8 @@ async def send(client: AsyncClient, path: str):
     if path == REGISTER:
         return await client.post(path, json={"email": "a@example.com", "password": "Password123"})
     if path == REFRESH:
+        return await client.post(path, json={"refresh_token": "a-refresh-token"})
+    if path == LOGOUT:
         return await client.post(path, json={"refresh_token": "a-refresh-token"})
     if path == GOOGLE_CALLBACK:
         return await client.post(path, json={"code": "code", "state": "state"})
@@ -396,8 +403,8 @@ async def test_a_webhook_during_a_fallback_does_not_probe_redis(monkeypatch, cap
 
 @pytest.mark.parametrize(
     ("path", "ok", "limit"),
-    [(LOGIN, 200, LIMIT), (REGISTER, 201, LIMIT), (REFRESH, 200, REFRESH_LIMIT)],
-    ids=["login", "register", "refresh"],
+    [(LOGIN, 200, LIMIT), (REGISTER, 201, LIMIT), (REFRESH, 200, REFRESH_LIMIT), (LOGOUT, 204, REFRESH_LIMIT)],
+    ids=["login", "register", "refresh", "logout"],
 )
 async def test_an_auth_route_refuses_past_its_limit_until_the_window_ends(store, path, ok, limit) -> None:
     async with client_for() as client:

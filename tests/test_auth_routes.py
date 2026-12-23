@@ -88,6 +88,22 @@ def test_refresh_route_rotates_tokens(monkeypatch) -> None:
     assert response.json()["refresh_token"] == "new-refresh"
 
 
+def test_logout_route_returns_204_with_no_body_and_passes_the_token_on(monkeypatch) -> None:
+    received = []
+
+    async def fake_revoke_refresh_token(refresh_token, session):
+        received.append(refresh_token)
+
+    monkeypatch.setattr("app.api.routes.auth.revoke_refresh_token", fake_revoke_refresh_token)
+
+    client = TestClient(app)
+    response = client.post("/api/v1/auth/logout", json={"refresh_token": "refresh-token"})
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert received == ["refresh-token"]
+
+
 def test_google_login_route_returns_scaffold_url(monkeypatch) -> None:
     def fake_build_google_authorization_url():
         return "https://accounts.google.com/example", "state-123"

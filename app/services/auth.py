@@ -76,12 +76,10 @@ async def issue_token_pair(user: User, session: AsyncSession) -> TokenPair:
     return TokenPair(access_token=access_token, refresh_token=refresh_token)
 
 
-async def refresh_access_token(refresh_token: str, session: AsyncSession) -> TokenPair:
-    """Exchange a refresh token for a new token pair. A refresh token works once.
+def _read_refresh_claims(refresh_token: str) -> tuple[int, str]:
+    """Check a refresh token without the database and return its user id and jti.
 
-    One UPDATE revokes the token's row, and it matches only a row that is not revoked, not expired and owned
-    by the user in the token, so of two requests with the same token only one gets a row. The new pair is
-    stored and committed in the same transaction, so a failure while issuing leaves the old token usable."""
+    Used by refresh and logout, so both refuse a bad token with the same status and message."""
     try:
         payload = decode_token(refresh_token, settings.jwt_refresh_secret_key)
     except ValueError as exc:
@@ -101,6 +99,16 @@ async def refresh_access_token(refresh_token: str, session: AsyncSession) -> Tok
     jti = payload.get("jti")
     if jti is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+    return user_id, jti
+
+
+async def refresh_access_token(refresh_token: str, session: AsyncSession) -> TokenPair:
+    """Exchange a refresh token for a new token pair. A refresh token works once.
+
+    One UPDATE revokes the token's row, and it matches only a row that is not revoked, not expired and owned
+    by the user in the token, so of two requests with the same token only one gets a row. The new pair is
+    stored and committed in the same transaction, so a failure while issuing leaves the old token usable."""
+    user_id, jti = _read_refresh_claims(refresh_token)
 
     revoked = await session.execute(
         update(RefreshToken)
@@ -124,6 +132,23 @@ async def refresh_access_token(refresh_token: str, session: AsyncSession) -> Tok
     if user is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
     return await issue_token_pair(user, session)
+
+
+async def revoke_refresh_token(refresh_token: str, session: AsyncSession) -> None:
+    """Log out: revoke a refresh token. A token that is already revoked is accepted and keeps its first time.
+
+    Only the refresh token ends. Access tokens are not stored, so they stay valid until they expire."""
+    user_id, jti = _read_refresh_claims(refresh_token)
+
+    revoked = await session.execute(
+        update(RefreshToken)
+        .where(RefreshToken.jti == jti, RefreshToken.user_id == user_id)
+        .values(revoked_at=func.coalesce(RefreshToken.revoked_at, func.now()))
+        .returning(RefreshToken.id)
+    )
+    if revoked.scalar_one_or_none() is None:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token.")
+    await session.commit()
 
 
 def build_google_authorization_url() -> tuple[str, str]:

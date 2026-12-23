@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,7 @@ from app.services.auth import (
     issue_token_pair,
     refresh_access_token,
     register_user,
+    revoke_refresh_token,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -74,6 +75,27 @@ async def refresh_token(
     session: AsyncSession = Depends(get_db_session),
 ) -> TokenPair:
     return await refresh_access_token(payload.refresh_token, session)
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Log Out by Revoking a Refresh Token",
+    description=(
+        "Revokes the refresh token in the request body, so it can no longer be used to get new tokens. "
+        "Revoking a token that is already revoked also returns 204. No Authorization header is needed. "
+        "The access token is not stored, so it stays valid until it expires (up to 15 minutes)."
+    ),
+    response_description="Empty response when the refresh token is revoked.",
+)
+@limiter.limit(refresh_rate_limit)
+async def logout(
+    request: Request,
+    payload: RefreshTokenRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    await revoke_refresh_token(payload.refresh_token, session)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(

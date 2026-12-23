@@ -110,3 +110,15 @@ async def test_refresh_access_token_rejects_token_without_jti(monkeypatch) -> No
 
     assert exc.value.status_code == 401
     assert exc.value.detail == "Invalid refresh token."
+
+
+@pytest.mark.asyncio
+async def test_revoke_refresh_token_rejects_token_without_jti(monkeypatch) -> None:
+    claims = {"type": "refresh", "sub": "1", "exp": 4102444800}
+    monkeypatch.setattr(auth_service, "decode_token", lambda token, secret_key: claims)
+
+    with pytest.raises(HTTPException) as exc:
+        await auth_service.revoke_refresh_token("token-without-jti", UnusedSession())
+
+    assert exc.value.status_code == 401
+    assert exc.value.detail == "Invalid refresh token."
