@@ -1,5 +1,6 @@
 from fastapi.testclient import TestClient
 
+from app.dependencies import get_current_user
 from app.main import app
 from app.models.user import User, UserRole
 
@@ -102,6 +103,27 @@ def test_logout_route_returns_204_with_no_body_and_passes_the_token_on(monkeypat
     assert response.status_code == 204
     assert response.content == b""
     assert received == ["refresh-token"]
+
+
+def test_logout_all_route_returns_204_with_no_body_and_passes_the_user_id_on(monkeypatch) -> None:
+    """Guard of the route wiring: the id the service gets is the id of the current user."""
+    received = []
+
+    async def fake_current_user():
+        return User(id=7, email="seven@example.com", hashed_password="hashed", role=UserRole.CUSTOMER)
+
+    async def fake_revoke_all_refresh_tokens(user_id, session):
+        received.append(user_id)
+
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, fake_current_user)
+    monkeypatch.setattr("app.api.routes.auth.revoke_all_refresh_tokens", fake_revoke_all_refresh_tokens)
+
+    client = TestClient(app)
+    response = client.post("/api/v1/auth/logout-all")
+
+    assert response.status_code == 204
+    assert response.content == b""
+    assert received == [7]
 
 
 def test_google_login_route_returns_scaffold_url(monkeypatch) -> None:

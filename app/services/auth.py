@@ -151,6 +151,21 @@ async def revoke_refresh_token(refresh_token: str, session: AsyncSession) -> Non
     await session.commit()
 
 
+async def revoke_all_refresh_tokens(user_id: int, session: AsyncSession) -> None:
+    """Log out everywhere: revoke every refresh token of the user that is not revoked yet, in one UPDATE.
+
+    A token that is already revoked does not match, so it keeps its first revocation time. A user with no live
+    token is not an error. Only refresh tokens are revoked: access tokens are not stored, so they stay valid until
+    they expire. A refresh that is running at the same moment can commit one new token after this UPDATE has read
+    the rows, and that token survives."""
+    await session.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=func.now())
+    )
+    await session.commit()
+
+
 def build_google_authorization_url() -> tuple[str, str]:
     if not settings.google_client_id:
         raise HTTPException(

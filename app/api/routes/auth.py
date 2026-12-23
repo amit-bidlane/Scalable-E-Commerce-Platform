@@ -20,6 +20,7 @@ from app.services.auth import (
     issue_token_pair,
     refresh_access_token,
     register_user,
+    revoke_all_refresh_tokens,
     revoke_refresh_token,
 )
 
@@ -95,6 +96,28 @@ async def logout(
     session: AsyncSession = Depends(get_db_session),
 ) -> Response:
     await revoke_refresh_token(payload.refresh_token, session)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/logout-all",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke All Refresh Tokens of the User",
+    description=(
+        "Revokes every refresh token of the user that is not revoked yet, so none of them can be used to get new "
+        "tokens. A Bearer access token is needed. Only refresh tokens are revoked: the access token used for this "
+        "call and all other access tokens stay valid until they expire (up to 15 minutes). "
+        "A refresh that is running at the same moment can leave one new token that stays valid."
+    ),
+    response_description="Empty response when the refresh tokens are revoked.",
+)
+@limiter.limit(refresh_rate_limit)
+async def logout_all(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    await revoke_all_refresh_tokens(current_user.id, session)
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
