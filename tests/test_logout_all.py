@@ -131,7 +131,7 @@ async def test_logout_all_without_an_authorization_header_is_401(client, maker) 
 
 
 async def test_logout_all_with_a_refresh_token_as_the_bearer_is_401(client, maker) -> None:
-    """Guard: get_current_user accepts an access token only, so a refresh token cannot be used to log out everywhere."""
+    """Guard: get_current_user accepts an access token only, so a refresh token cannot be used to call logout-all."""
     tokens = await tokens_of(client, "wrongkind@example.com")
 
     response = await logout_all(client, {"Authorization": f"Bearer {tokens['refresh_token']}"})

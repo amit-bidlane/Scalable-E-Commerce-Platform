@@ -152,7 +152,7 @@ async def revoke_refresh_token(refresh_token: str, session: AsyncSession) -> Non
 
 
 async def revoke_all_refresh_tokens(user_id: int, session: AsyncSession) -> None:
-    """Log out everywhere: revoke every refresh token of the user that is not revoked yet, in one UPDATE.
+    """Revoke every refresh token of the user that is not revoked yet, in one UPDATE.
 
     A token that is already revoked does not match, so it keeps its first revocation time. A user with no live
     token is not an error. Only refresh tokens are revoked: access tokens are not stored, so they stay valid until

@@ -66,7 +66,12 @@ async def login(
     "/refresh",
     response_model=TokenPair,
     summary="Refresh JWT Tokens",
-    description="Validates a refresh token and rotates both the access and refresh tokens.",
+    description=(
+        "Validates a refresh token, revokes it and returns a new access and refresh token pair, so a refresh "
+        "token works once. A token that was already used or has been revoked gets 401 "
+        '"Refresh token was already used." Most other tokens it cannot accept get 401 "Invalid refresh token."; '
+        "a token of the wrong type or without a subject gets its own 401 message."
+    ),
     response_description="New JWT token pair after successful refresh validation.",
 )
 @limiter.limit(refresh_rate_limit)

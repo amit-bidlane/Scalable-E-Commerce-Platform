@@ -150,11 +150,20 @@ The CI test job runs `pytest` with the same setting.
 - `POST /api/v1/auth/register`
 - `POST /api/v1/auth/login`
 - `POST /api/v1/auth/refresh`
+- `POST /api/v1/auth/logout`
+- `POST /api/v1/auth/logout-all`
 - `GET /api/v1/auth/google/login` (planned, not finished)
 - `POST /api/v1/auth/google/callback` (planned, not finished)
 - `GET /api/v1/auth/me`
 
-Login and register each allow 10 requests a minute per client IP (`AUTH_RATE_LIMIT_PER_MINUTE`) and refresh allows 30. Past the limit the answer is 429 with `{"detail": "Too many requests. Try again later."}` and a `Retry-After` header in seconds. People behind one NAT share the allowance.
+Login and register each allow 10 requests a minute per client IP (`AUTH_RATE_LIMIT_PER_MINUTE`). A limit of 30 requests a minute per client IP applies to `/refresh`, `/logout` and `/logout-all`. Past the limit the answer is 429 with `{"detail": "Too many requests. Try again later."}` and a `Retry-After` header in seconds. People behind one NAT share the allowance.
+
+#### Refresh, logout and logout-all
+
+- `/refresh` revokes the refresh token it is given and returns a new access and refresh token pair, so a refresh token works once. A second use of the same token gets 401 "Refresh token was already used." An expired token gets 401 "Invalid refresh token." (tested when the stored row has expired; from reading when the token itself is past its expiry). Refresh does not call Redis to claim the token (tested: the Redis call is never made).
+- `/logout` revokes the refresh token in the request body and answers 204, also when that token is already revoked. It needs no `Authorization` header. If it answers 401, the server did not accept the token (for example it has expired): the client should clear its local tokens anyway.
+- `/logout-all` needs a Bearer access token. It revokes the refresh tokens of that user that exist and are not revoked when it runs. A refresh that is running at the same moment can leave one new refresh token that stays valid (from reading, not tested).
+- Logout is not instant: access tokens are not stored, so one that was already issued stays valid until it expires, 15 minutes by default (`ACCESS_TOKEN_EXPIRE_MINUTES`). This holds after `/logout` and after `/logout-all`, including the access token used to call `/logout-all` (tested).
 
 ### Products
 

@@ -2,7 +2,7 @@
 
 Against a real PostgreSQL with the same TEST_* settings and fixtures as test_regressions.py (engine, maker,
 client, and the helpers PASSWORD and register). The autouse fixtures of conftest.py apply; one of them resets the
-rate limiter before each test. Nothing here calls /auth/refresh: refresh does not read the table yet.
+rate limiter before each test. Nothing here calls /auth/refresh: refresh is tested in test_refresh_token_rotation.py.
 
 The users of the login tests are inserted directly, so a login row cannot come from a registration. User ids start
 at 1 in every test (the engine fixture recreates the schema), so the login test uses two users: with one user, a
