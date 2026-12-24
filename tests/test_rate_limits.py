@@ -1,9 +1,9 @@
 """Rate limiter: counters in Redis, an in-memory fallback, and no limiter work on undecorated routes.
 
-Login and register allow 10 a minute (AUTH_RATE_LIMIT_PER_MINUTE), refresh 30, the Google routes and the
-product search use settings.rate_limit_per_minute. The routes' services are stubbed, so no Postgres is used. Redis is
-the throwaway one from TEST_REDIS_URL; the autouse fixture in conftest.py clears its limiter keys and the fallback state
-before every test.
+Login and register allow 10 a minute (AUTH_RATE_LIMIT_PER_MINUTE), refresh, logout and logout-all 30, the Google
+routes and the product search use settings.rate_limit_per_minute. The routes' services are stubbed, so no Postgres
+is used. Redis is the throwaway one from TEST_REDIS_URL; the autouse fixture in conftest.py clears its limiter keys
+and the fallback state before every test.
 
 "Unreachable" is a local port nothing listens on; "hung" is a local socket that accepts and never answers.
 No test waits for a window to end: the Redis key is expired, and the in-memory storage gets a later clock.
@@ -25,6 +25,7 @@ from redis.exceptions import RedisError
 from app.core.cache import invalidate_product_cache, redis_cache
 from app.core.config import settings
 from app.core.rate_limiter import limiter
+from app.dependencies import get_current_user
 from app.main import app
 from app.models.user import User, UserRole
 from tests.test_regressions import REDIS_URL
@@ -37,6 +38,8 @@ OTHER_IP = "203.0.113.20"
 LOGIN = "/api/v1/auth/login"
 REGISTER = "/api/v1/auth/register"
 REFRESH = "/api/v1/auth/refresh"
+LOGOUT = "/api/v1/auth/logout"
+LOGOUT_ALL = "/api/v1/auth/logout-all"
 GOOGLE_LOGIN = "/api/v1/auth/google/login"
 GOOGLE_CALLBACK = "/api/v1/auth/google/callback"
 SEARCH = "/api/v1/products/search"
@@ -71,7 +74,16 @@ def stub_services(monkeypatch):
     async def register_user(payload, session):
         return user
 
-    async def refresh_access_token(refresh_token):
+    async def refresh_access_token(refresh_token, session):
+        return {"access_token": "access", "refresh_token": "refresh", "token_type": "bearer"}
+
+    async def revoke_refresh_token(refresh_token, session):
+        return None
+
+    async def revoke_all_refresh_tokens(user_id, session):
+        return None
+
+    async def issue_token_pair(user, session):
         return {"access_token": "access", "refresh_token": "refresh", "token_type": "bearer"}
 
     async def search_products(**kwargs):
@@ -80,10 +92,14 @@ def stub_services(monkeypatch):
     monkeypatch.setattr("app.api.routes.auth.authenticate_user", authenticate_user)
     monkeypatch.setattr("app.api.routes.auth.register_user", register_user)
     monkeypatch.setattr("app.api.routes.auth.refresh_access_token", refresh_access_token)
+    monkeypatch.setattr("app.api.routes.auth.revoke_refresh_token", revoke_refresh_token)
+    monkeypatch.setattr("app.api.routes.auth.revoke_all_refresh_tokens", revoke_all_refresh_tokens)
+    monkeypatch.setattr("app.api.routes.auth.issue_token_pair", issue_token_pair)
     monkeypatch.setattr("app.api.routes.auth.build_google_authorization_url", lambda: ("https://example.com", "state"))
     monkeypatch.setattr("app.api.routes.auth.exchange_google_code", lambda code, state: {"message": "ok"})
     monkeypatch.setattr("app.api.routes.products._search_products", search_products)
     monkeypatch.setattr("app.api.routes.orders.process_payment_webhook", process_payment_webhook)
+    monkeypatch.setitem(app.dependency_overrides, get_current_user, lambda: user)
 
 
 @pytest.fixture
@@ -121,6 +137,10 @@ async def send(client: AsyncClient, path: str):
         return await client.post(path, json={"email": "a@example.com", "password": "Password123"})
     if path == REFRESH:
         return await client.post(path, json={"refresh_token": "a-refresh-token"})
+    if path == LOGOUT:
+        return await client.post(path, json={"refresh_token": "a-refresh-token"})
+    if path == LOGOUT_ALL:
+        return await client.post(path)
     if path == GOOGLE_CALLBACK:
         return await client.post(path, json={"code": "code", "state": "state"})
     return await client.get(path)
@@ -392,8 +412,14 @@ async def test_a_webhook_during_a_fallback_does_not_probe_redis(monkeypatch, cap
 
 @pytest.mark.parametrize(
     ("path", "ok", "limit"),
-    [(LOGIN, 200, LIMIT), (REGISTER, 201, LIMIT), (REFRESH, 200, REFRESH_LIMIT)],
-    ids=["login", "register", "refresh"],
+    [
+        (LOGIN, 200, LIMIT),
+        (REGISTER, 201, LIMIT),
+        (REFRESH, 200, REFRESH_LIMIT),
+        (LOGOUT, 204, REFRESH_LIMIT),
+        (LOGOUT_ALL, 204, REFRESH_LIMIT),
+    ],
+    ids=["login", "register", "refresh", "logout", "logout-all"],
 )
 async def test_an_auth_route_refuses_past_its_limit_until_the_window_ends(store, path, ok, limit) -> None:
     async with client_for() as client:

@@ -150,11 +150,20 @@ The CI test job runs `pytest` with the same setting.
 - `POST /api/v1/auth/register`
 - `POST /api/v1/auth/login`
 - `POST /api/v1/auth/refresh`
+- `POST /api/v1/auth/logout`
+- `POST /api/v1/auth/logout-all`
 - `GET /api/v1/auth/google/login` (planned, not finished)
 - `POST /api/v1/auth/google/callback` (planned, not finished)
 - `GET /api/v1/auth/me`
 
-Login and register each allow 10 requests a minute per client IP (`AUTH_RATE_LIMIT_PER_MINUTE`) and refresh allows 30. Past the limit the answer is 429 with `{"detail": "Too many requests. Try again later."}` and a `Retry-After` header in seconds. People behind one NAT share the allowance.
+Login and register each allow 10 requests a minute per client IP (`AUTH_RATE_LIMIT_PER_MINUTE`). A limit of 30 requests a minute per client IP applies to `/refresh`, `/logout` and `/logout-all`. Past the limit the answer is 429 with `{"detail": "Too many requests. Try again later."}` and a `Retry-After` header in seconds. People behind one NAT share the allowance.
+
+#### Refresh, logout and logout-all
+
+- `/refresh` revokes the refresh token it is given and returns a new access and refresh token pair, so a refresh token works once. A second use of the same token gets 401 "Refresh token was already used." An expired token gets 401 "Invalid refresh token." (tested when the stored row has expired; from reading when the token itself is past its expiry). Refresh does not call Redis to claim the token (tested: the Redis call is never made).
+- `/logout` revokes the refresh token in the request body and answers 204, also when that token is already revoked. It needs no `Authorization` header. If it answers 401, the server did not accept the token (for example it has expired): the client should clear its local tokens anyway.
+- `/logout-all` needs a Bearer access token. It revokes the refresh tokens of that user that exist and are not revoked when it runs. A refresh that is running at the same moment can leave one new refresh token that stays valid (from reading, not tested).
+- Logout is not instant: access tokens are not stored, so one that was already issued stays valid until it expires, 15 minutes by default (`ACCESS_TOKEN_EXPIRE_MINUTES`). This holds after `/logout` and after `/logout-all`, including the access token used to call `/logout-all` (tested).
 
 ### Products
 
@@ -207,10 +216,10 @@ Orders are marked `PAID` only after verified webhook processing.
 
 #### Expiring unpaid orders
 
-`python -m app.cli expire_orders --minutes 30` cancels every `PENDING` order older than `--minutes` (default 30) through the same `cancel_order` service, so the stock each order reserved is returned. Then it deletes old `Idempotency-Key` rows. It prints one line: `expired=N skipped=M failed=K keys_deleted=D`.
+`python -m app.cli expire_orders --minutes 30` cancels every `PENDING` order older than `--minutes` (default 30) through the same `cancel_order` service, so the stock each order reserved is returned. Then it deletes old `Idempotency-Key` rows, then expired refresh-token rows. It prints one line: `expired=N skipped=M failed=K keys_deleted=D tokens_deleted=T`.
 
-- When the job runs, keys older than 24 hours are deleted.
-- Exit code 0 means nothing failed, 1 means an order or the key cleanup failed (each failure is logged), 2 means the arguments were rejected. A failed order stays `PENDING` and is tried again on the next run.
+- When the job runs, keys older than 24 hours are deleted. Refresh-token rows whose `expires_at` has passed are deleted too, revoked or not. A row that is revoked but not expired yet stays, so a second use of that token still gets "Refresh token was already used." This only happens when the job runs. The cron line below is documented only, not installed, so no rows are deleted until the job is run.
+- Exit code 0 means nothing failed, 1 means an order, the key cleanup or the token cleanup failed (each failure is logged), 2 means the arguments were rejected. A failed order stays `PENDING` and is tried again on the next run.
 - An order paid while the job runs stays `PAID` and is counted as skipped. Overlapping runs are safe: each order is cancelled once and its stock returned once (tested).
 - A payment that arrives after the job cancelled the order is recorded, not applied: the webhook stores the provider payment id and `paid_at` (the first payment only), logs an ERROR, and the order stays `CANCELLED`. The refund is manual; `CANCELLED` orders with `paid_at` set are the ones to refund. The job does not cancel the order at the provider, so it can still be paid. Tested with Razorpay webhooks only.
 - `PENDING` orders created before checkout started reserving stock (commit a6fcf7b) hold no reservation, so cancelling them would add stock that was never taken. Check them by hand before the first run. A fresh database has none.

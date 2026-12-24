@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Request, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,6 +20,8 @@ from app.services.auth import (
     issue_token_pair,
     refresh_access_token,
     register_user,
+    revoke_all_refresh_tokens,
+    revoke_refresh_token,
 )
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -40,7 +42,7 @@ async def register(
     session: AsyncSession = Depends(get_db_session),
 ) -> TokenPair:
     user = await register_user(payload, session)
-    return issue_token_pair(user)
+    return await issue_token_pair(user, session)
 
 
 @router.post(
@@ -57,19 +59,71 @@ async def login(
     session: AsyncSession = Depends(get_db_session),
 ) -> TokenPair:
     user = await authenticate_user(form_data.username, form_data.password, session)
-    return issue_token_pair(user)
+    return await issue_token_pair(user, session)
 
 
 @router.post(
     "/refresh",
     response_model=TokenPair,
     summary="Refresh JWT Tokens",
-    description="Validates a refresh token and rotates both the access and refresh tokens.",
+    description=(
+        "Validates a refresh token, revokes it and returns a new access and refresh token pair, so a refresh "
+        "token works once. A token that was already used or has been revoked gets 401 "
+        '"Refresh token was already used." Most other tokens it cannot accept get 401 "Invalid refresh token."; '
+        "a token of the wrong type or without a subject gets its own 401 message."
+    ),
     response_description="New JWT token pair after successful refresh validation.",
 )
 @limiter.limit(refresh_rate_limit)
-async def refresh_token(request: Request, payload: RefreshTokenRequest) -> TokenPair:
-    return await refresh_access_token(payload.refresh_token)
+async def refresh_token(
+    request: Request,
+    payload: RefreshTokenRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> TokenPair:
+    return await refresh_access_token(payload.refresh_token, session)
+
+
+@router.post(
+    "/logout",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Log Out by Revoking a Refresh Token",
+    description=(
+        "Revokes the refresh token in the request body, so it can no longer be used to get new tokens. "
+        "Revoking a token that is already revoked also returns 204. No Authorization header is needed. "
+        "The access token is not stored, so it stays valid until it expires (up to 15 minutes)."
+    ),
+    response_description="Empty response when the refresh token is revoked.",
+)
+@limiter.limit(refresh_rate_limit)
+async def logout(
+    request: Request,
+    payload: RefreshTokenRequest,
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    await revoke_refresh_token(payload.refresh_token, session)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.post(
+    "/logout-all",
+    status_code=status.HTTP_204_NO_CONTENT,
+    summary="Revoke All Refresh Tokens of the User",
+    description=(
+        "Revokes every refresh token of the user that is not revoked yet, so none of them can be used to get new "
+        "tokens. A Bearer access token is needed. Only refresh tokens are revoked: the access token used for this "
+        "call and all other access tokens stay valid until they expire (up to 15 minutes). "
+        "A refresh that is running at the same moment can leave one new token that stays valid."
+    ),
+    response_description="Empty response when the refresh tokens are revoked.",
+)
+@limiter.limit(refresh_rate_limit)
+async def logout_all(
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    session: AsyncSession = Depends(get_db_session),
+) -> Response:
+    await revoke_all_refresh_tokens(current_user.id, session)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get(

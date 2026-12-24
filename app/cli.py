@@ -9,6 +9,7 @@ from app.core.logging import configure_logging
 from app.core.security import get_password_hash
 from app.db.session import AsyncSessionLocal
 from app.models.user import User, UserRole
+from app.services.auth import delete_expired_refresh_tokens
 from app.services.orders import delete_old_idempotency_keys, expire_pending_orders
 
 MIN_PASSWORD_LENGTH = 8
@@ -61,16 +62,25 @@ async def _run_create_admin(args: argparse.Namespace) -> None:
 
 
 async def _run_expire_orders(args: argparse.Namespace) -> int:
-    """Expire old PENDING orders, then delete old Idempotency-Keys (also when orders failed). Returns the
-    exit code: 1 when an order or the key cleanup failed, else 0."""
+    """Expire old PENDING orders, then delete old Idempotency-Keys (also when orders failed), then delete expired
+    refresh tokens (also when orders or the key cleanup failed). Returns the exit code: 1 when an order, the key
+    cleanup or the token cleanup failed, else 0."""
     expired, skipped, failed = await expire_pending_orders(AsyncSessionLocal, minutes=args.minutes)
     try:
         keys_deleted = await delete_old_idempotency_keys(AsyncSessionLocal)
     except Exception:
         logger.exception("Could not delete old idempotency keys")
         keys_deleted = "error"
-    print(f"expired={expired} skipped={skipped} failed={failed} keys_deleted={keys_deleted}")
-    return 1 if failed or keys_deleted == "error" else 0
+    try:
+        tokens_deleted = await delete_expired_refresh_tokens(AsyncSessionLocal)
+    except Exception:
+        logger.exception("Could not delete expired refresh tokens")
+        tokens_deleted = "error"
+    print(
+        f"expired={expired} skipped={skipped} failed={failed} "
+        f"keys_deleted={keys_deleted} tokens_deleted={tokens_deleted}"
+    )
+    return 1 if failed or keys_deleted == "error" or tokens_deleted == "error" else 0
 
 
 def main() -> None:
@@ -80,7 +90,8 @@ def main() -> None:
     admin.add_argument("email")
     admin.add_argument("--promote", action="store_true", help="Make an existing user an admin.")
     expire = commands.add_parser(
-        "expire_orders", help="Cancel PENDING orders older than --minutes and delete old Idempotency-Keys."
+        "expire_orders",
+        help="Cancel PENDING orders older than --minutes, delete old Idempotency-Keys and expired refresh tokens.",
     )
     expire.add_argument("--minutes", type=_positive_int, default=30, help="Age in minutes (default 30).")
 
