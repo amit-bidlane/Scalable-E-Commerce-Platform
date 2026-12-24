@@ -207,10 +207,10 @@ Orders are marked `PAID` only after verified webhook processing.
 
 #### Expiring unpaid orders
 
-`python -m app.cli expire_orders --minutes 30` cancels every `PENDING` order older than `--minutes` (default 30) through the same `cancel_order` service, so the stock each order reserved is returned. Then it deletes old `Idempotency-Key` rows. It prints one line: `expired=N skipped=M failed=K keys_deleted=D`.
+`python -m app.cli expire_orders --minutes 30` cancels every `PENDING` order older than `--minutes` (default 30) through the same `cancel_order` service, so the stock each order reserved is returned. Then it deletes old `Idempotency-Key` rows, then expired refresh-token rows. It prints one line: `expired=N skipped=M failed=K keys_deleted=D tokens_deleted=T`.
 
-- When the job runs, keys older than 24 hours are deleted.
-- Exit code 0 means nothing failed, 1 means an order or the key cleanup failed (each failure is logged), 2 means the arguments were rejected. A failed order stays `PENDING` and is tried again on the next run.
+- When the job runs, keys older than 24 hours are deleted. Refresh-token rows whose `expires_at` has passed are deleted too, revoked or not. A row that is revoked but not expired yet stays, so a second use of that token still gets "Refresh token was already used." This only happens when the job runs. The cron line below is documented only, not installed, so no rows are deleted until the job is run.
+- Exit code 0 means nothing failed, 1 means an order, the key cleanup or the token cleanup failed (each failure is logged), 2 means the arguments were rejected. A failed order stays `PENDING` and is tried again on the next run.
 - An order paid while the job runs stays `PAID` and is counted as skipped. Overlapping runs are safe: each order is cancelled once and its stock returned once (tested).
 - A payment that arrives after the job cancelled the order is recorded, not applied: the webhook stores the provider payment id and `paid_at` (the first payment only), logs an ERROR, and the order stays `CANCELLED`. The refund is manual; `CANCELLED` orders with `paid_at` set are the ones to refund. The job does not cancel the order at the provider, so it can still be paid. Tested with Razorpay webhooks only.
 - `PENDING` orders created before checkout started reserving stock (commit a6fcf7b) hold no reservation, so cancelling them would add stock that was never taken. Check them by hand before the first run. A fresh database has none.

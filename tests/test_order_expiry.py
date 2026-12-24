@@ -17,11 +17,16 @@ Contract under test (app/services/orders.py and app/cli.py):
     ix_orders_pending_created_at (measured; see the guard test).
   delete_old_idempotency_keys(maker) -> int
     Deletes the key rows older than IDEMPOTENCY_KEY_TTL_HOURS (24), of every user; returns the count.
+  delete_expired_refresh_tokens(maker) -> int   (app/services/auth.py)
+    Deletes the refresh_tokens rows whose expires_at is in the past, revoked or not; returns the count.
+    A row that is revoked but not expired yet stays, so its token still gets the already used answer until
+    it expires.
   python -m app.cli expire_orders [--minutes N]   (N a positive integer, default 30)
-    Runs the expiry, then the key cleanup, with AsyncSessionLocal, and prints one line
-    "expired=N skipped=M failed=K keys_deleted=D". Exit 0 when nothing failed, 1 when an order or the key
-    cleanup failed, 2 when the arguments are rejected. When the key cleanup fails, the line ends in
-    "keys_deleted=error" and the failure is logged with logger.exception on "app.cli".
+    Runs the expiry, then the key cleanup, then the token cleanup, with AsyncSessionLocal, and prints one line
+    "expired=N skipped=M failed=K keys_deleted=D tokens_deleted=T". Exit 0 when nothing failed, 1 when an order
+    or either cleanup failed, 2 when the arguments are rejected. The key cleanup runs even when some orders
+    failed, and the token cleanup runs even when some orders failed or the key cleanup failed. When a cleanup
+    fails, its value in the line is "error" and the failure is logged with logger.exception on "app.cli".
 
 Orders are aged with UPDATE ... SET created_at = now() - interval, on the same clock the job uses.
 The race tests reuse the patterns of test_order_cancel.py. The timing-based ones (three rounds) can only
@@ -647,8 +652,16 @@ async def test_a_key_deleted_between_the_claim_and_the_replay_read_is_a_409(clie
 # ---------------------------------------------------------------------------------- CLI
 
 
-def fake_jobs(monkeypatch, *, counts=(0, 0, 0), keys_deleted=0, cleanup_error: Exception | None = None) -> list:
-    """Replaces the two jobs the CLI calls, and AsyncSessionLocal, so nothing touches a database. Returns the
+def fake_jobs(
+    monkeypatch,
+    *,
+    counts=(0, 0, 0),
+    keys_deleted=0,
+    cleanup_error: Exception | None = None,
+    tokens_deleted=0,
+    tokens_error: Exception | None = None,
+) -> list:
+    """Replaces the three jobs the CLI calls, and AsyncSessionLocal, so nothing touches a database. Returns the
     list of calls, in order."""
     calls: list = []
     session_factory = object()
@@ -663,9 +676,16 @@ def fake_jobs(monkeypatch, *, counts=(0, 0, 0), keys_deleted=0, cleanup_error: E
             raise cleanup_error
         return keys_deleted
 
+    async def fake_token_cleanup(maker):
+        calls.append(("tokens", maker is session_factory))
+        if tokens_error is not None:
+            raise tokens_error
+        return tokens_deleted
+
     monkeypatch.setattr(cli, "AsyncSessionLocal", session_factory)
     monkeypatch.setattr(cli, "expire_pending_orders", fake_expire)
     monkeypatch.setattr(cli, "delete_old_idempotency_keys", fake_cleanup)
+    monkeypatch.setattr(cli, "delete_expired_refresh_tokens", fake_token_cleanup)
     return calls
 
 
@@ -683,13 +703,13 @@ def run_cli(monkeypatch, capsys, *args: str) -> tuple[int, str, str]:
 
 
 def test_cli_expire_orders_defaults_to_30_minutes_and_prints_the_summary(monkeypatch, capsys) -> None:
-    calls = fake_jobs(monkeypatch, counts=(2, 1, 0), keys_deleted=3)
+    calls = fake_jobs(monkeypatch, counts=(2, 1, 0), keys_deleted=3, tokens_deleted=4)
 
     code, out, _ = run_cli(monkeypatch, capsys, "expire_orders")
 
     assert code == 0
-    assert "expired=2 skipped=1 failed=0 keys_deleted=3" in out.splitlines()
-    assert calls == [("expire", True, 30), ("cleanup", True)]  # expiry first, then the keys
+    assert "expired=2 skipped=1 failed=0 keys_deleted=3 tokens_deleted=4" in out.splitlines()
+    assert calls == [("expire", True, 30), ("cleanup", True), ("tokens", True)]  # expiry, keys, tokens
 
 
 def test_cli_expire_orders_passes_minutes(monkeypatch, capsys) -> None:
@@ -698,8 +718,8 @@ def test_cli_expire_orders_passes_minutes(monkeypatch, capsys) -> None:
     code, out, _ = run_cli(monkeypatch, capsys, "expire_orders", "--minutes", "5")
 
     assert code == 0
-    assert "expired=0 skipped=0 failed=0 keys_deleted=0" in out.splitlines()
-    assert calls == [("expire", True, 5), ("cleanup", True)]
+    assert "expired=0 skipped=0 failed=0 keys_deleted=0 tokens_deleted=0" in out.splitlines()
+    assert calls == [("expire", True, 5), ("cleanup", True), ("tokens", True)]
 
 
 def test_cli_expire_orders_exits_1_when_an_order_failed(monkeypatch, capsys) -> None:
@@ -708,8 +728,8 @@ def test_cli_expire_orders_exits_1_when_an_order_failed(monkeypatch, capsys) -> 
     code, out, _ = run_cli(monkeypatch, capsys, "expire_orders")
 
     assert code == 1
-    assert "expired=1 skipped=0 failed=2 keys_deleted=0" in out.splitlines()
-    assert calls == [("expire", True, 30), ("cleanup", True)]  # the keys are still cleaned up
+    assert "expired=1 skipped=0 failed=2 keys_deleted=0 tokens_deleted=0" in out.splitlines()
+    assert calls == [("expire", True, 30), ("cleanup", True), ("tokens", True)]  # both cleanups still run
 
 
 def test_cli_expire_orders_exits_1_when_the_key_cleanup_fails(monkeypatch, capsys, caplog) -> None:
@@ -719,10 +739,46 @@ def test_cli_expire_orders_exits_1_when_the_key_cleanup_fails(monkeypatch, capsy
         code, out, _ = run_cli(monkeypatch, capsys, "expire_orders")
 
     assert code == 1
-    assert "expired=2 skipped=0 failed=0 keys_deleted=error" in out.splitlines()
-    assert calls == [("expire", True, 30), ("cleanup", True)]
+    assert "expired=2 skipped=0 failed=0 keys_deleted=error tokens_deleted=0" in out.splitlines()
+    assert calls == [("expire", True, 30), ("cleanup", True), ("tokens", True)]
     (record,) = [r for r in caplog.records if r.name == "app.cli" and r.levelno == logging.ERROR]
     assert record.exc_info is not None  # logger.exception: the traceback is in the log
+
+
+def test_cli_expire_orders_exits_1_when_the_token_cleanup_fails(monkeypatch, capsys, caplog) -> None:
+    calls = fake_jobs(monkeypatch, counts=(2, 0, 0), keys_deleted=3, tokens_error=RuntimeError("tokens down"))
+
+    with caplog.at_level(logging.ERROR, logger="app.cli"):
+        code, out, _ = run_cli(monkeypatch, capsys, "expire_orders")
+
+    assert code == 1
+    assert "expired=2 skipped=0 failed=0 keys_deleted=3 tokens_deleted=error" in out.splitlines()
+    assert calls == [("expire", True, 30), ("cleanup", True), ("tokens", True)]
+    (record,) = [r for r in caplog.records if r.name == "app.cli" and r.levelno == logging.ERROR]
+    assert record.getMessage() == "Could not delete expired refresh tokens"
+    assert record.exc_info is not None  # logger.exception: the traceback is in the log
+
+
+def test_cli_expire_orders_reports_both_cleanup_failures(monkeypatch, capsys, caplog) -> None:
+    calls = fake_jobs(
+        monkeypatch,
+        counts=(1, 0, 0),
+        cleanup_error=RuntimeError("keys down"),
+        tokens_error=RuntimeError("tokens down"),
+    )
+
+    with caplog.at_level(logging.ERROR, logger="app.cli"):
+        code, out, _ = run_cli(monkeypatch, capsys, "expire_orders")
+
+    assert code == 1
+    assert "expired=1 skipped=0 failed=0 keys_deleted=error tokens_deleted=error" in out.splitlines()
+    assert calls == [("expire", True, 30), ("cleanup", True), ("tokens", True)]
+    records = [r for r in caplog.records if r.name == "app.cli" and r.levelno == logging.ERROR]
+    assert [r.getMessage() for r in records] == [
+        "Could not delete old idempotency keys",
+        "Could not delete expired refresh tokens",
+    ]
+    assert all(r.exc_info is not None for r in records)
 
 
 @pytest.mark.parametrize("minutes", ["0", "-5", "abc"])

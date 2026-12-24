@@ -3,7 +3,7 @@ from urllib.parse import urlencode
 from uuid import uuid4
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select, update
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -164,6 +164,17 @@ async def revoke_all_refresh_tokens(user_id: int, session: AsyncSession) -> None
         .values(revoked_at=func.now())
     )
     await session.commit()
+
+
+async def delete_expired_refresh_tokens(maker) -> int:
+    """Delete the refresh_tokens rows whose expires_at is in the past, revoked or not, and return the count.
+
+    A row that is revoked but not expired yet stays, so its token still gets the already used answer until
+    it expires."""
+    async with maker() as session:
+        result = await session.execute(delete(RefreshToken).where(RefreshToken.expires_at < func.now()))
+        await session.commit()
+    return result.rowcount
 
 
 def build_google_authorization_url() -> tuple[str, str]:

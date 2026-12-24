@@ -11,7 +11,8 @@ class RefreshToken(Base):
 
     expires_at is the token's own exp claim. revoked_at is set when the token is used up or logged out;
     a NULL revoked_at on an unexpired row means the token can still be used. There is no updated_at: the
-    only change to a row is setting revoked_at once."""
+    only change to a row is setting revoked_at once. A row whose expires_at has passed is deleted, revoked
+    or not, by `python -m app.cli expire_orders`."""
 
     __tablename__ = "refresh_tokens"
     __table_args__ = (
